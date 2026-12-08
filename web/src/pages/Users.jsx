@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useI18n } from '../i18n.jsx';
 
-const ROLES = [['sales', 'พนักงานขาย (Sales)'], ['manager', 'ผู้จัดการ (Manager)'], ['executive', 'ผู้บริหาร (Executive)'], ['admin', 'ผู้ดูแลระบบ (Admin)']];
+const ROLES = [['sales', 'พนักงานขาย (Sales)'], ['manager', 'ผู้จัดการ (Manager)'], ['executive', 'ผู้บริหาร (Executive)'], ['admin', 'ผู้ดูแลระบบ (Admin)'], ['readonly', 'ดูอย่างเดียว (Read only)']];
 const roleLabel = r => (ROLES.find(x => x[0] === r) || [r, r])[1];
 const rolePill = r => (r === 'admin' || r === 'executive') ? 'red' : r === 'manager' ? 'blue' : 'green';
 

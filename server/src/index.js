@@ -13,6 +13,14 @@ app.post('/api/login', login);
 
 // protected routes
 app.use('/api', authMiddleware);
+// Read-only role: block every mutating request (view-only access)
+app.use('/api', (req, res, next) => {
+  const ro = String((req.user && req.user.role) || '').toLowerCase() === 'readonly';
+  if (ro && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    return res.status(403).json({ error: 'บัญชีนี้เป็นสิทธิ์ดูอย่างเดียว (Read only) — แก้ไข/บันทึกข้อมูลไม่ได้' });
+  }
+  next();
+});
 app.use('/api/customers', require('./routes/customers'));
 app.use('/api/activities', require('./routes/activities'));
 app.use('/api/rates', require('./routes/rates'));

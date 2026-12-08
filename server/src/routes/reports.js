@@ -55,7 +55,7 @@ router.get('/sales-activity', wrap(async (req, res) => {
   const jc = ['(a.assignee_user_id=u.id OR a.id IN (SELECT activity_id FROM activity_mention am WHERE am.user_id=u.id))', 'a.company_id=$1']; const args = [c]; let i = 2;
   if (from) { jc.push(`a.activity_at::date >= $${i++}`); args.push(from); }
   if (to) { jc.push(`a.activity_at::date <= $${i++}`); args.push(to); }
-  const uc = ["u.company_id=$1", "u.is_active=true", "lower(u.role) NOT IN ('admin','executive')"];
+  const uc = ["u.company_id=$1", "u.is_active=true", "lower(u.role) NOT IN ('admin','executive','readonly')"];
   if (staff) { uc.push(`u.id=$${i++}`); args.push(req.user.id); }
   const totals = (await q(`SELECT u.id AS uid, u.display_name AS name, count(a.id)::int total
     FROM app_user u LEFT JOIN activity a ON ${jc.join(' AND ')}
