@@ -47,22 +47,25 @@ export default function AgentPerformanceCompare() {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    let active = true;
     setLoading(true);
-    const done = r => { setData(r); setError(''); };
-    const fail = e => setError(e.message);
-    if (mode === 'range') {
-      api('/reports/agent-performance-weekly', { params: { aFrom, aTo, bFrom, bTo, agent } })
-        .then(done).catch(fail).finally(() => setLoading(false));
-    } else {
-      api('/reports/agent-performance-monthly', { params: { monthA, monthB, program, owner, agent } })
-        .then(r => {
-          done(r);
+    setError('');
+    const request = mode === 'range'
+      ? api('/reports/agent-performance-weekly', { params: { aFrom, aTo, bFrom, bTo, agent } })
+      : api('/reports/agent-performance-monthly', { params: { monthA, monthB, program, owner, agent } });
+    request
+      .then(r => {
+        if (!active) return;
+        setData(r);
+        if (mode === 'monthly') {
           // The API falls back to its own months when a requested one has no data — follow it.
           if (r.monthA && r.monthA !== monthA) setMonthA(r.monthA);
           if (r.monthB && r.monthB !== monthB) setMonthB(r.monthB);
-        })
-        .catch(fail).finally(() => setLoading(false));
-    }
+        }
+      })
+      .catch(e => { if (active) setError(e.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [mode, monthA, monthB, aFrom, aTo, bFrom, bTo, program, owner, agent]);
 
   const rows = data?.rows || [];
@@ -191,7 +194,7 @@ export default function AgentPerformanceCompare() {
         {(program || owner || agent) && <button type="button" onClick={() => { setProgram(''); setOwner(''); setAgent(''); setAgentInput(''); }} style={{ ...control, alignSelf: 'flex-end', cursor: 'pointer' }}>{t('ล้าง')}</button>}
       </div>
 
-      {error ? <div style={{ color: '#BE123C', padding: 12 }}>{error}</div> : <>
+      {error ? <div role="alert" style={{ color: '#BE123C', padding: 12 }}>{error}</div> : loading || !data ? null : <>
         <div className="ap-kpis" style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 10, marginBottom: 14 }}>
           <div style={{ background: '#1C1B1F', color: '#fff', borderRadius: 14, padding: 13 }}><small style={{ color: '#A0A0A8' }}>{labelA}</small><div style={{ fontSize: 20, fontWeight: 800, marginTop: 5 }}>{money(summary.amountA)}</div></div>
           <div style={{ background: '#FF4B26', color: '#fff', borderRadius: 14, padding: 13 }}><small style={{ opacity: .8 }}>{labelB}</small><div style={{ fontSize: 20, fontWeight: 800, marginTop: 5 }}>{money(summary.amountB)}</div></div>

@@ -95,19 +95,21 @@ export default function Sales7m() {
   const [q, setQ] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [err, setErr] = useState(false);
+  const [err, setErr] = useState('');
 
-  const load = () => {
+  useEffect(() => {
+    let active = true;
     api('/reports/agent-sales-7m', { params: { agent, program, tier, from, to } })
       .then((d) => {
-        setData(d); setErr(false);
+        if (!active) return;
+        setData(d); setErr('');
         // Follow the range the API settled on when none was requested or a month has no data.
         if (d.from && d.from !== from) setFrom(d.from);
         if (d.to && d.to !== to) setTo(d.to);
       })
-      .catch(() => setErr(true));
-  };
-  useEffect(() => { load(); }, [agent, program, tier, from, to]); // eslint-disable-line
+      .catch(e => { if (active) setErr(e.message); });
+    return () => { active = false; };
+  }, [agent, program, tier, from, to]);
 
   const lnk = { color: '#FF4B26', fontWeight: 700, fontSize: 12, cursor: 'pointer' };
   const seg = { background: 'var(--glass)', border: '1px solid var(--glass-border)', borderRadius: 10, padding: '7px 10px', fontSize: 12.5, fontWeight: 600, color: 'var(--ink)' };
@@ -115,8 +117,8 @@ export default function Sales7m() {
   if (err) {
     return (
       <div className="card" style={{ marginTop: 14 }}>
-        <h3 style={{ margin: '0 0 6px', fontSize: 15, fontWeight: 800 }}>{t('ยอดขายตามช่วงเดือน (นำเข้า)')}</h3>
-        <div style={{ color: '#8A8790', fontSize: 12.5 }}>{t('ยังไม่มีข้อมูลผลงานที่นำเข้า (โปรด import ก่อน)')}</div>
+        <h3 style={{ margin: '0 0 6px', fontSize: 15, fontWeight: 800 }}>{t('ยอดขายตามช่วงเดือน')}</h3>
+        <div role="alert" style={{ color: '#BE123C', fontSize: 12.5 }}>{err}</div>
       </div>
     );
   }

@@ -3,6 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const { login, authMiddleware } = require('./auth');
 const { autoInit } = require('./auto-init');
+const { RateReportError } = require('./rate-report-api');
 
 const app = express();
 app.use(cors());
@@ -40,6 +41,7 @@ app.use('/api/sales-plan-activities', require('./routes/sales-plan-activities'))
 app.use('/api', require('./routes/sales-master'));
 
 app.use((err, req, res, next) => { // eslint-disable-line
+  if (err instanceof RateReportError) return res.status(err.status).json({ error: err.message });
   console.error(err);
   res.status(500).json({ error: err.message || 'server error' });
 });

@@ -1,7 +1,7 @@
 const router = require('express').Router();
 const { q } = require('../db');
 const { wrap } = require('./_util');
-const { rateReady, nextMonth, liveMonths, liveRows } = require('../live-performance');
+const { nextMonth, liveMonths, liveRows } = require('../live-performance');
 
 // Months covered by the Excel import (agent_program_monthly_performance) keep using it; every month
 // after the last imported one is read from live bookings in the rate system. See live-performance.js.
@@ -9,9 +9,10 @@ async function performanceMonths(companyId) {
   const monthResult = await q(`SELECT DISTINCT to_char(month,'YYYY-MM') AS month
     FROM agent_program_monthly_performance WHERE company_id=$1 ORDER BY month`, [companyId]);
   const imported = monthResult.rows.map(x => x.month);
-  const liveFrom = !rateReady() ? null : imported.length ? nextMonth(imported.at(-1)) : '0000-00';
-  const isLiveMonth = m => liveFrom != null && m >= liveFrom;
-  const months = [...imported, ...(liveFrom ? await liveMonths(liveFrom) : [])];
+  const liveFrom = imported.length ? nextMonth(imported.at(-1)) : null;
+  const isLiveMonth = m => !!m && (!liveFrom || m >= liveFrom);
+  const live = await liveMonths(liveFrom);
+  const months = [...imported, ...live];
   return { months, isLiveMonth };
 }
 
