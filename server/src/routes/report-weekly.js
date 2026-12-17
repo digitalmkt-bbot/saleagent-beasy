@@ -2,53 +2,40 @@
 // (คนละแหล่งกับยอด import รายเดือน — ตัวเลขอาจไม่ตรงกับหน้ารายเดือนเป๊ะ)
 const router = require('express').Router();
 const { wrap } = require('./_util');
-const { rq, rateReady } = require('../rate-db');
-const { rateScopeFor } = require('../rate-scope');
+const { bookingSales } = require('../rate-report-api');
+const { rateReportScopeFor } = require('../rate-scope');
 
-const isDate = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s || '') ? s : '');
+function isDate(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s) || s.startsWith('0000-')) return '';
+  const day = new Date(`${s}T00:00:00Z`);
+  return Number.isFinite(+day) && day.toISOString().slice(0, 10) === s ? s : '';
+}
 
 router.get('/agent-performance-weekly', wrap(async (req, res) => {
-  if (!rateReady()) return res.status(503).json({ error: 'ยังไม่ได้ตั้งค่า RATE_DATABASE_URL (เชื่อมระบบ rate ไม่ได้)' });
   const aFrom = isDate(req.query.aFrom), aTo = isDate(req.query.aTo);
   const bFrom = isDate(req.query.bFrom), bTo = isDate(req.query.bTo);
   if (!aFrom || !aTo || !bFrom || !bTo)
     return res.json({ rows: [], summary: {}, labelA: '', labelB: '', weekly: true });
-  const agent = (req.query.agent || '').trim();
+  const agent = typeof req.query.agent === 'string' ? req.query.agent.trim() : '';
 
-  const scope = await rateScopeFor(req.user);          // {all:true} หรือ {all:false, code: salesId}
+  const scope = await rateReportScopeFor(req.user);
   if (!scope.all && !scope.code) return res.json({ rows: [], summary: {}, labelA: `${aFrom}~${aTo}`, labelB: `${bFrom}~${bTo}`, weekly: true });
 
-  // ยอด booking ต่อ agent ในหนึ่งช่วงสัปดาห์ (นับเฉพาะ confirmed) — รูปแบบเดียวกับ /rates report/agent-volume
-  async function weekAgents(from, to) {
-    const where = ["b.status='confirmed'",
-      "COALESCE(NULLIF(b.bookingdate,''),b.createdat) >= $1",
-      "COALESCE(NULLIF(b.bookingdate,''),b.createdat) <= $2"];
-    const args = [from, to]; let i = 3;
-    if (!scope.all) { where.push(`a.sales = $${i++}`); args.push(scope.code); }
-    if (agent) { where.push(`(a.name ILIKE '%'||$${i}||'%' OR a.code ILIKE '%'||$${i}||'%' OR CAST(b.agentid AS text)=$${i})`); args.push(agent); i++; }
-    const rows = (await rq(`SELECT b.agentid, max(a.name) AS name, max(a.code) AS code,
-        max(s.fullname) AS owner_name, count(*)::int bookings, COALESCE(sum(b.total),0)::bigint revenue
-      FROM operation_schemas.sb_bookings b
-      LEFT JOIN operation_schemas.sb_agents a ON a.id=b.agentid
-      LEFT JOIN operation_schemas.sb_sales s ON s.id=a.sales
-      WHERE ${where.join(' AND ')}
-      GROUP BY b.agentid`, args)).rows;
-    return rows;
-  }
-
-  const [wa, wb] = await Promise.all([weekAgents(aFrom, aTo), weekAgents(bFrom, bTo)]);
+  const rangeRows = (from, to) => from > to ? [] : bookingSales(from, to, { salesId: scope.code, agent });
+  const sameRange = aFrom === bFrom && aTo === bTo;
+  const [wa, wb] = await Promise.all([rangeRows(aFrom, aTo), sameRange ? [] : rangeRows(bFrom, bTo)]);
   const map = new Map();
-  const put = (r, key) => {
-    const k = String(r.agentid);
-    if (!map.has(k)) map.set(k, { agent_key: k, agent_name: r.name || ('#' + k), rate_agent_id: r.code || '', owner_name: r.owner_name || 'Unassigned', program: '', amount_a: 0, amount_b: 0 });
+  const put = ({ agent_id, agent_name, agent_code, sales_name, revenue }, key) => {
+    const k = String(agent_id);
+    if (!map.has(k)) map.set(k, { agent_key: k, agent_name: agent_name || ('#' + k), rate_agent_id: agent_code || '', owner_name: sales_name || 'Unassigned', program: '', amount_a: 0, amount_b: 0 });
     const o = map.get(k);
-    o[key] = +r.revenue || 0;
-    if (r.name) o.agent_name = r.name;
-    if (r.owner_name) o.owner_name = r.owner_name;
-    if (r.code) o.rate_agent_id = r.code;
+    o[key] = revenue;
+    if (agent_name) o.agent_name = agent_name;
+    if (sales_name) o.owner_name = sales_name;
+    if (agent_code) o.rate_agent_id = agent_code;
   };
   wa.forEach(r => put(r, 'amount_a'));
-  wb.forEach(r => put(r, 'amount_b'));
+  (sameRange ? wa : wb).forEach(r => put(r, 'amount_b'));
 
   const rows = [...map.values()].map(o => {
     const diff = o.amount_b - o.amount_a;

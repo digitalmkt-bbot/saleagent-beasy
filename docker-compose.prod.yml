@@ -24,6 +24,8 @@ services:
     environment:
       DATABASE_URL: postgres://saleagent:${DB_PASSWORD:-change-me}@db:5432/saleagent
       JWT_SECRET: ${JWT_SECRET:-change-this-secret}
+      RATE_API_BASE_URL: ${RATE_API_BASE_URL:-}
+      RATE_API_KEY: ${RATE_API_KEY:-}
       PORT: 4000
     depends_on:
       db:
