@@ -1,20 +1,13 @@
 // report-weekly.js — เปรียบเทียบยอด Agent รายสัปดาห์ จากยอด booking จริงในระบบ rate
 // (คนละแหล่งกับยอด import รายเดือน — ตัวเลขอาจไม่ตรงกับหน้ารายเดือนเป๊ะ)
 const router = require('express').Router();
-const { wrap } = require('./_util');
+const { wrap, isIsoDay } = require('./_util');
 const { bookingSales } = require('../rate-report-api');
 const { rateReportScopeFor } = require('../rate-scope');
 
-function isDate(s) {
-  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s) || s.startsWith('0000-')) return '';
-  const day = new Date(`${s}T00:00:00Z`);
-  return Number.isFinite(+day) && day.toISOString().slice(0, 10) === s ? s : '';
-}
-
 router.get('/agent-performance-weekly', wrap(async (req, res) => {
-  const aFrom = isDate(req.query.aFrom), aTo = isDate(req.query.aTo);
-  const bFrom = isDate(req.query.bFrom), bTo = isDate(req.query.bTo);
-  if (!aFrom || !aTo || !bFrom || !bTo)
+  const { aFrom, aTo, bFrom, bTo } = req.query;
+  if (![aFrom, aTo, bFrom, bTo].every(isIsoDay))
     return res.json({ rows: [], summary: {}, labelA: '', labelB: '', weekly: true });
   const agent = typeof req.query.agent === 'string' ? req.query.agent.trim() : '';
 

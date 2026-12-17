@@ -1,7 +1,23 @@
 const router = require('express').Router();
 const { q } = require('../db');
-const { wrap } = require('./_util');
-const { nextMonth, liveMonths, liveRows } = require('../live-performance');
+const { wrap, isIsoDay } = require('./_util');
+const { checkOpsHealth, nextMonth, liveMonths, liveRows } = require('../live-performance');
+const { overview } = require('../rate-report-api');
+
+router.get('/ops-health', wrap(async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  await checkOpsHealth();
+  res.json({ ok: true });
+}));
+
+router.get('/ops-overview', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const { from, to } = req.query;
+  if ([from, to].some(day => day !== undefined && !isIsoDay(day)) || (from && to && to < from)) {
+    return res.status(400).json({ error: 'Choose a valid report date range. The end date cannot be before the start date.' });
+  }
+  res.json(await overview(from ?? null, to ?? null));
+}));
 
 // Months covered by the Excel import (agent_program_monthly_performance) keep using it; every month
 // after the last imported one is read from live bookings in the rate system. See live-performance.js.

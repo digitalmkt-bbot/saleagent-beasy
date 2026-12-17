@@ -110,3 +110,9 @@ The CRM now calls dedicated Operation Backend endpoints under `/v1/crm-reports/`
 2. In the staging **CRM server** environment, set `RATE_API_BASE_URL` to the staging Rate origin and `RATE_API_KEY` to the issued key. Leave the CRM `DATABASE_URL` set to the CRM database. Keep key values out of browser variables, documentation, and logs.
 3. Reconcile staging according to section 4. Day/Week uses the inclusive Bangkok calendar day of `created_at` when `booking_date` is absent; a saved legacy export may differ at the timestamp boundary described above. Staff with conflicting email/code matches receive no rows until the mapping is corrected. API failures surface as errors rather than zero or partial sales.
 4. After sign-off, deploy the Rate API change to production and issue a separate `Sales CRM production` key. Set the CRM server secrets in the confirmed Railway environment, then deploy the CRM and verify the three browser reports. Other CRM features still use `RATE_DATABASE_URL` where applicable; their cutover is outside this report migration.
+
+## 7. Reports overview
+
+The five booking-based widgets above Agent Performance read `/api/reports/ops-overview`, which calls `/v1/crm-reports/overview` using the same server credential. This replaces the Reports page's legacy agent volume, product volume, sales volume, win rate, and monthly calls. The overview keeps the booking-date filter, current sales assignments, top-100 agent and top-10 route limits, and raw trip-subtotal product revenue. Missing booking dates use the Bangkok creation day, including the entire end date.
+
+The page shows a five-second Ops connection toast when opened. An unavailable overview has an error instead of zero sales or CRM pipeline estimates. The separate Dashboard page, agent sync, and B2B report still use the legacy database.
