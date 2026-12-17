@@ -19,9 +19,15 @@ const PROGRAM_RULES = [
 const programRule = route => PROGRAM_RULES.find(([re]) => re.test(route || '')) || null;
 
 // Trips booked ahead would otherwise make a future month the default comparison.
-const bangkokMonth = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 7);
+const bangkokDay = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+const bangkokMonth = () => bangkokDay().slice(0, 7);
 const nextMonth = m => { const [y, mo] = m.split('-').map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`; };
 const monthEnd = m => new Date(Date.parse(`${nextMonth(m)}-01T00:00:00Z`) - 86400e3).toISOString().slice(0, 10);
+
+async function checkOpsHealth() {
+  const today = bangkokDay();
+  await tripMonths(today, today, 4000);
+}
 
 // Months that have confirmed trips, from fromMonth up to the current month.
 async function liveMonths(fromMonth) {
@@ -65,4 +71,4 @@ async function liveRows(companyId, fromMonth, toMonth = fromMonth) {
   return [...out.values()];
 }
 
-module.exports = { nextMonth, liveMonths, liveRows };
+module.exports = { checkOpsHealth, nextMonth, liveMonths, liveRows };

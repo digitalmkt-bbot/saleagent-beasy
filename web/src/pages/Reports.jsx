@@ -124,35 +124,66 @@ function VBars({ rows, label, value, fmt, onBar, active }) {
 
 const Head = ({ title, right }) => <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}><h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>{title}</h3>{right}</div>;
 
+function OpsHealthToast() {
+  const { lang } = useI18n();
+  const [healthy, setHealthy] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    let dismiss;
+    const show = ok => {
+      if (!active) return;
+      setHealthy(ok);
+      dismiss = setTimeout(() => setHealthy(null), 5000);
+    };
+    api('/reports/ops-health').then(result => show(result?.ok === true), () => show(false));
+    return () => { active = false; clearTimeout(dismiss); };
+  }, []);
+
+  const message = healthy
+    ? (lang === 'en' ? 'Ops reporting connected' : 'เชื่อมต่อรายงาน Ops แล้ว')
+    : (lang === 'en' ? 'Ops reporting check failed' : 'ตรวจสอบการเชื่อมต่อรายงาน Ops ไม่สำเร็จ');
+  return (
+    <div role="status" aria-atomic="true" style={{ position: 'fixed', bottom: 20, right: 20, zIndex: 20, pointerEvents: 'none', maxWidth: 'calc(100vw - 40px)' }}>
+      {healthy !== null && (
+        <div style={{ background: healthy ? '#166534' : '#991B1B', color: '#fff', borderRadius: 12, padding: '10px 16px', fontSize: 13, fontWeight: 700, boxShadow: '0 4px 16px rgba(0,0,0,.25)' }}>
+          {message}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Reports() {
   const { t } = useI18n();
   const [d, setD] = useState(null);
   const [from, setFrom] = useState(yearStart());
   const [to, setTo] = useState(today());
+  const [reportRange, setReportRange] = useState({ from, to });
   const [sales, setSales] = useState([]);
-  const [agentVol, setAgentVol] = useState(null);
-  const [products, setProducts] = useState(null);
-  const [salesVol, setSalesVol] = useState(null);
+  const [overview, setOverview] = useState(null);
   const [openUser, setOpenUser] = useState(null);
   const [drill, setDrill] = useState([]);
   const [rateErr, setRateErr] = useState('');
   const [modal, setModal] = useState(null);
-  const [wr, setWr] = useState(null);
-  const [monthly, setMonthly] = useState(null);
   const [performanceView, setPerformanceView] = useState('compare');
 
   function loadReports(f = from, tt = to) {
-    const params = { from: f, to: tt };
-    rtry(() => api('/reports/summary', { params })).then(setD).catch(() => {});
-    rtry(() => api('/reports/sales-activity', { params })).then(r => setSales(r.rows || [])).catch(() => setSales([]));
-    rtry(() => api('/rates/report/agent-volume', { params })).then(r => { setAgentVol(r.rows || []); setRateErr(''); }).catch(e => { setAgentVol([]); setRateErr(e.message); });
-    rtry(() => api('/rates/report/product-volume', { params })).then(r => setProducts(r.rows || [])).catch(() => setProducts([]));
-    rtry(() => api('/rates/report/sales-volume', { params })).then(r => setSalesVol(r.rows || [])).catch(() => setSalesVol([]));
-    rtry(() => api('/rates/report/winrate', { params })).then(setWr).catch(() => setWr(null));
-    rtry(() => api('/rates/report/monthly', { params })).then(r => setMonthly(r.rows || [])).catch(() => setMonthly(null));
+    setReportRange({ from: f, to: tt });
+    setOverview(null);
+    setRateErr('');
     setOpenUser(null); setDrill([]);
   }
-  useEffect(() => { loadReports(); }, []); // eslint-disable-line
+  useEffect(() => {
+    let active = true;
+    const params = reportRange;
+    rtry(() => api('/reports/summary', { params })).then(r => { if (active) setD(r); }).catch(() => {});
+    rtry(() => api('/reports/sales-activity', { params }))
+      .then(r => { if (active) setSales(r.rows || []); }).catch(() => { if (active) setSales([]); });
+    api('/reports/ops-overview', { params })
+      .then(r => { if (active) setOverview(r); }).catch(e => { if (active) setRateErr(e.message); });
+    return () => { active = false; };
+  }, [reportRange]);
   const isoLocal = (d) => { const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return z.toISOString().slice(0, 10); };
   function datePresets() {
     const n = new Date(), t2 = isoLocal(n);
@@ -167,30 +198,30 @@ export default function Reports() {
   function toggleUser(u) {
     if (openUser === u.uid) { setOpenUser(null); return; }
     setOpenUser(u.uid);
-    api('/reports/sales-activity/' + u.uid, { params: { from, to } }).then(r => setDrill(r.rows || [])).catch(() => setDrill([]));
+    api('/reports/sales-activity/' + u.uid, { params: reportRange }).then(r => setDrill(r.rows || [])).catch(() => setDrill([]));
   }
   const methodsStr = m => Object.entries(m || {}).map(([k, n]) => `${k}: ${n}`).join(' · ') || '-';
   if (!d) return <div>{t('กำลังโหลด...')}</div>;
 
-  const av = agentVol || [], pv = products || [], sv = salesVol || [];
+  const av = overview?.agents || [], pv = overview?.products || [], sv = overview?.sales || [];
   const revTotal = av.reduce((a, x) => a + (+x.revenue || 0), 0);
   const bkTotal = av.reduce((a, x) => a + (+x.bookings || 0), 0);
-  const mrows = (!rateErr && monthly && monthly.length) ? monthly : (d.monthly || []);
+  const mrows = overview?.monthly || [];
   const mSeries = mrows.map(m => +m.value);
   const mDeals = mrows.map(m => +m.deals);
   const mValTotal = mSeries.reduce((a, b) => a + b, 0);
-  const win = (!rateErr && wr && wr.total != null && wr.total > 0)
-    ? { winRate: Math.round(wr.won / wr.total * 100), won: wr.won, open: Math.max(0, (wr.total || 0) - (wr.won || 0)), won_value: +wr.won_value || 0 }
-    : { winRate: d.win.winRate, won: d.win.won, open: d.win.open, won_value: +d.win.won_value || 0 };
+  const win = overview?.win;
+  const winRate = win?.total ? Math.round(win.won / win.total * 100) : 0;
   const seg = { background: 'var(--glass)', border: '1px solid var(--glass-border)', borderRadius: 12, padding: '8px 12px', fontSize: 12.5, fontWeight: 600, color: 'var(--ink-2)', display: 'flex', alignItems: 'center', gap: 8 };
   const lnk = { color: '#FF4B26', fontWeight: 700, fontSize: 12, cursor: 'pointer' };
 
   return (
     <div className="rr">
+      <OpsHealthToast />
       <style>{`.rr .rr-grid{display:grid;grid-template-columns:2.6fr 1fr;gap:14px}.rr .rr-left,.rr .rr-right{display:flex;flex-direction:column;gap:14px;min-width:0}.rr .rr-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px}.rr .rr-3>*{min-width:0}@media(max-width:1000px){.rr .rr-grid{grid-template-columns:1fr}}@media(max-width:640px){.rr .rr-3{grid-template-columns:1fr}}`}</style>
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10 }}>
-        <div><h1 className="page" style={{ fontWeight: 800, margin: 0 }}>{t('รายงาน')}</h1><div className="page-sub" style={{ marginBottom: 8 }}>{t('ภาพรวมยอดจาก booking จริง')} · {fmtDate(from)} – {fmtDate(to)}</div></div>
+        <div><h1 className="page" style={{ fontWeight: 800, margin: 0 }}>{t('รายงาน')}</h1><div className="page-sub" style={{ marginBottom: 8 }}>{t('ภาพรวมยอดจาก booking จริง')} · {fmtDate(reportRange.from)} – {fmtDate(reportRange.to)}</div></div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <div style={seg}>📅 <input type="date" value={from} onChange={e => setFrom(e.target.value)} style={{ border: 'none', background: 'transparent', font: 'inherit', fontWeight: 700, width: 'auto', minWidth: 0, padding: 0, color: 'var(--ink)' }} /></div>
           <div style={seg}>→ <input type="date" value={to} onChange={e => setTo(e.target.value)} style={{ border: 'none', background: 'transparent', font: 'inherit', fontWeight: 700, width: 'auto', minWidth: 0, padding: 0, color: 'var(--ink)' }} /></div>
@@ -199,42 +230,43 @@ export default function Reports() {
         </div>
       </div>
 
+      {!overview && <div role={rateErr ? 'alert' : 'status'} style={{ marginTop: 10, color: rateErr ? '#BE123C' : 'var(--muted)', fontSize: 13 }}>{rateErr || t('กำลังโหลด...')}</div>}
       <div className="rr-grid" style={{ marginTop: 14 }}>
         <div className="rr-left">
           {/* 3 hero metric cards */}
           <div className="rr-3">
             <div style={{ background: '#1C1B1F', color: '#fff', borderRadius: 20, padding: 18, boxShadow: '0 10px 30px rgba(28,27,35,.18)' }}>
               <div style={{ fontSize: 12, color: '#A0A0A8', fontWeight: 600 }}>{t('ยอดส่งเข้าบริษัท')}</div>
-              <div style={{ fontSize: 25, fontWeight: 800, margin: '8px 0 2px' }}>{compact(revTotal)}</div>
-              <div style={{ fontSize: 11, color: '#A0A0A8' }}>{av.length} {t('เอเจ้นท์')} · {bkTotal.toLocaleString()} {t('บุ๊กกิ้ง')}</div>
-              <div style={{ marginTop: 10 }}><Spline vals={mSeries} /></div>
+              <div style={{ fontSize: 25, fontWeight: 800, margin: '8px 0 2px' }}>{overview ? compact(revTotal) : '—'}</div>
+              {overview && <><div style={{ fontSize: 11, color: '#A0A0A8' }}>{av.length} {t('เอเจ้นท์')} · {bkTotal.toLocaleString()} {t('บุ๊กกิ้ง')}</div>
+                <div style={{ marginTop: 10 }}><Spline vals={mSeries} /></div></>}
             </div>
             <div style={{ background: '#FF4B26', color: '#fff', borderRadius: 20, padding: 18, boxShadow: '0 12px 30px rgba(255,75,38,.28)' }}>
               <div style={{ fontSize: 12, opacity: .85, fontWeight: 600 }}>{t('อัตราชนะ (Win rate)')}</div>
-              <div style={{ fontSize: 25, fontWeight: 800, margin: '8px 0 2px' }}>{win.winRate}%</div>
-              <div style={{ fontSize: 11, opacity: .82 }}>{win.won} {t('ปิดได้')} · {compact(win.won_value)}</div>
-              <div style={{ marginTop: 14 }}><SegBar won={win.won} open={win.open} /></div>
+              <div style={{ fontSize: 25, fontWeight: 800, margin: '8px 0 2px' }}>{win ? `${winRate}%` : '—'}</div>
+              {win && <><div style={{ fontSize: 11, opacity: .82 }}>{win.won} {t('ปิดได้')} · {compact(win.won_value)}</div>
+                <div style={{ marginTop: 14 }}><SegBar won={win.won} open={win.total - win.won} /></div></>}
             </div>
             <div className="card">
               <div style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 600 }}>{t('มูลค่าดีล (รายเดือน)')}</div>
-              <div style={{ fontSize: 25, fontWeight: 800, margin: '8px 0 2px' }}>{compact(mValTotal)}</div>
-              <div style={{ fontSize: 11, color: 'var(--muted)' }}>{mDeals.reduce((a, b) => a + b, 0).toLocaleString()} {t('ดีล')}</div>
-              <div style={{ marginTop: 14 }}><MiniBars vals={mSeries} /></div>
+              <div style={{ fontSize: 25, fontWeight: 800, margin: '8px 0 2px' }}>{overview ? compact(mValTotal) : '—'}</div>
+              {overview && <><div style={{ fontSize: 11, color: 'var(--muted)' }}>{mDeals.reduce((a, b) => a + b, 0).toLocaleString()} {t('ดีล')}</div>
+                <div style={{ marginTop: 14 }}><MiniBars vals={mSeries} /></div></>}
             </div>
           </div>
 
           {/* striped monthly chart */}
           <div className="card">
             <Head title={t('ยอดรายเดือน')} right={<span style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}><span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: '#1A191D', marginRight: 5 }} />{t('ยอดขายจริง')}</span>} />
-            <StripedChart rows={mrows} />
+            {overview && <StripedChart rows={mrows} />}
           </div>
 
           {/* agent table */}
           <div className="card">
-            <Head title={t('ลำดับเอเจ้นท์ตามยอดที่ส่งให้บริษัท')} right={av.length > 8 && <a style={lnk} onClick={() => setModal({ title: t('ลำดับเอเจ้นท์ตามยอดที่ส่งให้บริษัท'), cols: [t('เอเจ้นท์'), t('จำนวนบุ๊กกิ้ง'), t('ยอดรวม')], rows: av.map((x, i) => [(i + 1) + '. ' + (x.name || x.agentid), x.bookings, baht(x.revenue)]) })}>{t('ดูทั้งหมด')} ({av.length}) →</a>} />
-            {rateErr ? <div style={{ color: '#8A8790', fontSize: 12.5 }}>{t('ยังไม่ได้เชื่อมระบบ rate (ตั้ง RATE_DATABASE_URL)')}</div> :
+            <Head title={t('ลำดับเอเจ้นท์ตามยอดที่ส่งให้บริษัท')} right={av.length > 8 && <a style={lnk} onClick={() => setModal({ title: t('ลำดับเอเจ้นท์ตามยอดที่ส่งให้บริษัท'), cols: [t('เอเจ้นท์'), t('จำนวนบุ๊กกิ้ง'), t('ยอดรวม')], rows: av.map((x, i) => [(i + 1) + '. ' + (x.name || x.agent_id), x.bookings, baht(x.revenue)]) })}>{t('ดูทั้งหมด')} ({av.length}) →</a>} />
+            {overview &&
               <div style={{ overflowX: 'auto' }}><table><thead><tr><th>{t('เอเจ้นท์')}</th><th style={{ textAlign: 'right' }}>{t('บุ๊กกิ้ง')}</th><th style={{ textAlign: 'right' }}>{t('ยอดรวม')}</th></tr></thead>
-                <tbody>{av.slice(0, 8).map((x, i) => <tr key={i}><td><div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><span style={{ width: 24, height: 24, borderRadius: 8, background: i < 3 ? '#FF4B26' : 'var(--line)', color: i < 3 ? '#fff' : 'var(--muted)', fontSize: 11, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{i + 1}</span><b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.name || x.agentid}</b></div></td><td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{x.bookings}</td><td style={{ textAlign: 'right', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{baht(x.revenue)}</td></tr>)}</tbody></table></div>}
+                <tbody>{av.slice(0, 8).map((x, i) => <tr key={x.agent_id}><td><div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><span style={{ width: 24, height: 24, borderRadius: 8, background: i < 3 ? '#FF4B26' : 'var(--line)', color: i < 3 ? '#fff' : 'var(--muted)', fontSize: 11, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{i + 1}</span><b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.name || x.agent_id}</b></div></td><td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{x.bookings}</td><td style={{ textAlign: 'right', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{baht(x.revenue)}</td></tr>)}</tbody></table></div>}
           </div>
 
           {/* sales-visit vertical bars + drill */}
@@ -252,16 +284,14 @@ export default function Reports() {
         <div className="rr-right">
           {/* Top Product stripe donut */}
           <div className="card">
-            <Head title={t('Top 10 Product (เส้นทาง) ตามยอด')} right={pv.length > 0 && <a style={lnk} onClick={() => setModal({ title: t('Top 10 Product (เส้นทาง) ตามยอด'), cols: [t('Product / เส้นทาง'), t('จำนวนบุ๊กกิ้ง'), t('ยอดรวม')], rows: pv.map((x, i) => [(i + 1) + '. ' + (x.name || x.routeid), x.bookings, baht(x.revenue)]) })}>→</a>} />
-            {rateErr ? <div style={{ color: '#8A8790', fontSize: 12.5 }}>{t('ยังไม่ได้เชื่อมระบบ rate (ตั้ง RATE_DATABASE_URL)')}</div> :
-              <StripeDonut items={pv.map(x => ({ name: x.name || x.routeid, v: +x.revenue }))} fmt={compact} />}
+            <Head title={t('Top 10 Product (เส้นทาง) ตามยอด')} right={pv.length > 0 && <a style={lnk} onClick={() => setModal({ title: t('Top 10 Product (เส้นทาง) ตามยอด'), cols: [t('Product / เส้นทาง'), t('จำนวนบุ๊กกิ้ง'), t('ยอดรวม')], rows: pv.map((x, i) => [(i + 1) + '. ' + (x.name || x.route_id || '—'), x.bookings, baht(x.revenue)]) })}>→</a>} />
+            {overview && <StripeDonut items={pv.map(x => ({ name: x.name || x.route_id || '—', v: +x.revenue }))} fmt={compact} />}
           </div>
 
           {/* owner vertical bars */}
           <div className="card">
-            <Head title={t('ยอดขายตามผู้รับผิดชอบ')} right={sv.length > 5 && <a style={lnk} onClick={() => setModal({ title: t('ยอดขายตามผู้รับผิดชอบ'), cols: [t('เซลส์'), t('จำนวนบุ๊กกิ้ง'), t('ยอดรวม')], rows: sv.map((x, i) => [(i + 1) + '. ' + (x.name || x.fullname || t('ไม่ระบุเซลส์')), x.bookings, baht(x.revenue)]) })}>→</a>} />
-            {rateErr ? <div style={{ color: '#8A8790', fontSize: 12.5 }}>{t('ยังไม่ได้เชื่อมระบบ rate (ตั้ง RATE_DATABASE_URL)')}</div> :
-              <VBars rows={sv.slice(0, 5)} label={x => x.name || x.fullname || t('ไม่ระบุ')} value={x => +x.revenue} fmt={x => compact(x.revenue)} />}
+            <Head title={t('ยอดขายตามผู้รับผิดชอบ')} right={sv.length > 5 && <a style={lnk} onClick={() => setModal({ title: t('ยอดขายตามผู้รับผิดชอบ'), cols: [t('เซลส์'), t('จำนวนบุ๊กกิ้ง'), t('ยอดรวม')], rows: sv.map((x, i) => [(i + 1) + '. ' + (x.name || x.full_name || t('ไม่ระบุเซลส์')), x.bookings, baht(x.revenue)]) })}>→</a>} />
+            {overview && <VBars rows={sv.slice(0, 5)} label={x => x.name || x.full_name || t('ไม่ระบุ')} value={x => +x.revenue} fmt={x => compact(x.revenue)} />}
           </div>
 
           {/* activity table */}
