@@ -128,7 +128,9 @@ export default function AgentPerformanceCompare() {
 
       {mode === 'range' ? (
         <div style={{ margin: '4px 0 10px' }}>
-          <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 6 }}>{L('เลือกช่วงวันที่ 2 ช่วงเพื่อเทียบ (วันเดียว หรือหลายวัน/สัปดาห์ก็ได้) — ยอดจาก booking ระบบ rate', 'Pick two date ranges to compare (a single day or several days/weeks) — from bookings in the rate system')}</div>
+          <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 6 }}>{data?.archiveEnabled
+            ? L('เปรียบเทียบ 2 ช่วงวันที่ — ใช้ยอดรายวันจาก Excel และใช้ระบบ Rate สำหรับวันที่ไม่มีข้อมูลนำเข้า', 'Compare two date ranges — daily Excel sales where available, Rate bookings for other dates.')
+            : L('เปรียบเทียบ 2 ช่วงวันที่ — ยอดจาก booking ระบบ Rate', 'Compare two date ranges — bookings from Rate.')}</div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
             {(() => {
               const today = new Date().toISOString().slice(0, 10);
