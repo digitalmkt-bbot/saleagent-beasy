@@ -74,7 +74,7 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
   const monthRows = m => !m ? [] : isLiveMonth(m) ? liveMonthRows(m) : importedRows(m);
 
   const liveOnly = isLiveMonth(monthA) && isLiveMonth(monthB);
-  const [rowsA, rowsB, accounts, roster] = await Promise.all([
+  const [rowsA, rowsB, accounts, roster, rateOwners] = await Promise.all([
     monthRows(monthA), monthB === monthA ? [] : monthRows(monthB),
     q(`SELECT id, name, ref_code, rate_agent_id FROM customer
          WHERE company_id=$1 AND NULLIF(trim(rate_agent_id),'') IS NOT NULL
@@ -89,9 +89,16 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
         AND ($3::text='' OR ($3='unassigned' AND c.owner_user_id IS NULL) OR c.owner_user_id::text=$3)
       GROUP BY m.source_name ORDER BY sum(m.sales_amount) DESC, m.source_name`,
       [companyId, req.query.program || '', ownerFilter]).then(r => r.rows) : [],
+    q('SELECT sales_id FROM performance_rate_owner WHERE company_id=$1', [companyId]).then(r => r.rows),
   ]);
   // Search after owner/program restrictions so matching a member shows the whole visible group.
-  const rows = compareMonthly(rowsA, monthB === monthA ? rowsA : rowsB, agentQ, accounts, roster);
+  const rows = compareMonthly(rowsA, monthB === monthA ? rowsA : rowsB, agentQ, accounts, roster, rateOwners);
+  for (const group of rows.filter(r => r.members)) {
+    for (const row of [group, ...group.children]) {
+      row.unavailableA = isLiveMonth(monthA);
+      row.unavailableB = isLiveMonth(monthB);
+    }
+  }
 
   const [programResult, ownerResult] = await Promise.all([
     q('SELECT name FROM performance_program WHERE company_id=$1 AND is_active ORDER BY name', [companyId]),
@@ -110,7 +117,7 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
     sources: { [monthA]: isLiveMonth(monthA) ? 'live' : 'import', [monthB]: isLiveMonth(monthB) ? 'live' : 'import' },
     rows, summary: { amountA, amountB, difference: amountB - amountA,
       changePct: amountA ? Math.round((amountB - amountA) / amountA * 1000) / 10 : null,
-      agents: new Set(rows.map(x => x.agent_key)).size },
+      agents: new Set(rows.filter(x => !x.rosterOnly).map(x => x.agent_key)).size },
   });
 }));
 

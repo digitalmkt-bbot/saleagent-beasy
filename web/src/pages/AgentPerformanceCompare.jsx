@@ -166,9 +166,10 @@ export default function AgentPerformanceCompare() {
   }
   const tableRows = grouped ? groups.flatMap(g => openOwners.has(g.ownerKey)
     ? [g, ...g.entries.flatMap(row => visibleRows(row, g.ownerKey))] : [g]) : display.flatMap(row => visibleRows(row));
-  const sourceNote = L('รายชื่อและโปรแกรมจาก Excel ย้อนหลัง · ระบบ Rate แสดงยอดรวม B2C เท่านั้น เครื่องหมาย — หมายถึงไม่มียอดแยกรายบุคคล',
-    'Names and trips are from historical Excel reports. Rate provides a B2C total only. A dash means individual sales are unavailable.');
-  const groupName = g => channels && g.owner_name === 'Unclassified' ? L('ยังไม่จัดกลุ่ม', 'Unclassified') : g.owner_name;
+  const sourceNote = L('รายชื่อและโปรแกรมจาก Excel ย้อนหลัง · — หมายถึงไม่มียอดรายบุคคล ยอดบัญชี Love Andaman (a_b2c) แสดงแยกต่างหาก',
+    'Historical names and trips come from Excel. A dash means individual sales are unavailable. The shared Love Andaman account (a_b2c) is shown separately.');
+  const groupName = g => channels && g.owner_name === 'shared' ? L('บัญชีรวม · ไม่ระบุผู้ขาย', 'Shared account · seller unknown')
+    : channels && g.owner_name === 'Unclassified' ? L('ยังไม่จัดกลุ่ม', 'Unclassified') : g.owner_name;
 
   return (
     <div className="card" style={{ marginTop: 14 }}>

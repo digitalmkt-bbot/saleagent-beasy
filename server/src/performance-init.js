@@ -10,7 +10,17 @@ const dailySchema = `CREATE TABLE IF NOT EXISTS agent_daily_performance (
   PRIMARY KEY (company_id, trip_day, source_name)
 )`;
 
+const rateOwnerSchema = `CREATE TABLE IF NOT EXISTS performance_rate_owner (
+  company_id bigint NOT NULL REFERENCES company(id),
+  sales_id text NOT NULL,
+  sales_name text NOT NULL,
+  type_count integer NOT NULL CHECK (type_count > 0),
+  synced_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (company_id, sales_id)
+)`;
+
 async function ensurePerformanceSchema() {
+  await q(rateOwnerSchema);
   await q(dailySchema);
   await q(`
     CREATE TABLE IF NOT EXISTS performance_import_batch (
@@ -115,4 +125,4 @@ async function ensurePerformanceSchema() {
   `);
 }
 
-module.exports = { ensurePerformanceSchema, dailySchema };
+module.exports = { ensurePerformanceSchema, dailySchema, rateOwnerSchema };

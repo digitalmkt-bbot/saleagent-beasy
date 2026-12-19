@@ -2,13 +2,13 @@
 export function salesOwnerGroups(rows, sort, byChannel = false) {
   const groups = new Map();
   for (const row of rows) {
-    const name = byChannel ? (row.members ? 'Love Andaman B2C' : row.rate_agent_id?.trim() ? 'B2B' : 'Unclassified')
+    const name = byChannel ? (row.members ? 'Love Andaman B2C' : row.channel || (row.rate_agent_id?.trim() ? 'B2B' : 'Unclassified'))
       : row.owner_name?.trim() || 'Unassigned';
     const key = byChannel ? `channel:${name}` : row.owner_id != null ? `id:${row.owner_id}` : `name:${name}`;
     if (!groups.has(key)) groups.set(key, { key, name, entries: [], agents: new Set(), programs: new Set(), a: 0, b: 0 });
     const group = groups.get(key);
     group.entries.push(row);
-    group.agents.add(row.agent_key);
+    if (!row.rosterOnly) group.agents.add(row.agent_key);
     for (const entry of row.children || [row]) {
       if (entry.program) group.programs.add(entry.program);
     }
@@ -65,13 +65,15 @@ export function monthlyDisplay(rows, view, split, sort, liveA, liveB) {
   const channels = view === 'channel';
   const groups = salesOwnerGroups(rows, sort, channels);
   if (channels && !sort) {
-    const order = ['Love Andaman B2C', 'B2B', 'Unclassified'];
+    const order = ['Love Andaman B2C', 'shared', 'B2B', 'Unclassified'];
     groups.sort((a,b) => order.indexOf(a.owner_name) - order.indexOf(b.owner_name));
   }
   return groups.map(g => {
+    if (g.entries.every(r => r.rosterOnly)) g.unavailableA = g.unavailableB = true;
     if (channels && g.entries[0].members) {
       const members = memberEntries(g.entries[0], liveA, liveB);
-      return { ...g, b2c: true, agentCount: members.length, entries: agentEntries(members, split, sort) };
+      const { unavailableA, unavailableB } = g.entries[0];
+      return { ...g, b2c: true, unavailableA, unavailableB, agentCount: members.length, entries: agentEntries(members, split, sort) };
     }
     return { ...g, entries: agentEntries(g.entries, split, sort) };
   });

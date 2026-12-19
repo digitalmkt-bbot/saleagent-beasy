@@ -19,13 +19,14 @@ test('live reports list historical names without allocating any new sales', () =
     .map((source_name,i) => ({ source_name, programs: i === 1 ? ['Similan','Surin'] : ['Similan'] }));
   const accounts = [{ id: 1, name: 'LOVE MAM', rate_agent_id: 'mam' }];
   for (const q of ['', 'paopiao', 'love b2c', 'love andaman b2c']) {
-    const [group] = compareMonthly(live, live, q, accounts, roster);
+    const result = compareMonthly(live, live, q, accounts, roster);
+    const group = result.find(r => r.members);
     assert.equal(group.agent_name, 'Love Andaman B2C');
     assert.deepEqual(group.historical_members.map(m=>m.agent_name), ['Love Powpiao','Love Ning']);
     assert.deepEqual(group.historical_members[0].children.map(t=>t.program), ['Similan','Surin']);
     assert.deepEqual(group.historical_members[1].children.map(t=>t.program), ['Similan']);
-    assert.deepEqual(sums(group.members),[100,100]);
-    assert.deepEqual(sums([group]),[100,100]);
+    assert.deepEqual(sums(group.members),[0,0]);
+    assert.deepEqual(sums(result),q ? [0,0] : [100,100]);
   }
   assert.deepEqual(compareMonthly([], [], '', accounts, roster), []);
 });
@@ -41,10 +42,9 @@ test('an existing Rate ID overrides a historical alias', () => {
   const history = [...a, { ...sale('Love Iris', 'Similan', 18400, 'iris'), imported: true }];
   const result = compareMonthly(history, live, '');
   assert.deepEqual(sums(result), [18755, 5990500]);
-  assert.deepEqual(sums(result.filter(r => r.children)), [355, 5865300]);
-  assert.equal(result.length, 5);
-  const [group] = compareMonthly(live, live, 'love b2c');
-  assert.deepEqual(group.members.map(m => m.agent_name), ['Love Andaman']);
+  assert.deepEqual(sums(result.filter(r => r.children)), [355, 0]);
+  assert.equal(result.length, 6);
+  assert.deepEqual(compareMonthly(live, live, 'love b2c'), []);
   assert.deepEqual(compareMonthly(live, live, 'powpiao'), []);
 });
 
@@ -75,11 +75,12 @@ test('ambiguous account names neither duplicate sales nor fall back to B2C', () 
 
 test('both breakdowns reconcile and preserve individual trips without attributing anonymous sales', () => {
   const rows = compareMonthly(a,b,'');
-  assert.equal(rows.length,1);
-  const [group] = rows;
+  assert.equal(rows.length,2);
+  const group = rows.find(r => r.members);
+  assert.deepEqual(sums(rows),[355,425]);
   assert.equal(group.agent_name,'Love Andaman B2C');
-  for (const view of [rows,group.children,group.members,group.members.flatMap(m=>m.children)]) {
-    assert.deepEqual(sums(view),[355,425]);
+  for (const view of [[group],group.children,group.members,group.members.flatMap(m=>m.children)]) {
+    assert.deepEqual(sums(view),[355,25]);
   }
   const pow = group.members.find(m => m.agent_name === 'Love Powpiao');
   assert.equal(pow.children.length,2);
@@ -92,9 +93,21 @@ test('separate channels and agencies stay outside the group; alias searches retu
   const separate = ['Love Andaman Website','Love PR','Love Gift Voucher','Love Guide','Love Customer',
     'Love Sea Tour','Love Andaman · Company','Love Nine Andaman','Love Andaman Travel'];
   const rows = [...a,...separate.map(n=>sale(n,'Similan',1))];
-  assert.equal(compareMonthly(rows,b,'').length,separate.length+1);
-  for (const term of ['paopiao','love b2c','ning','a_b2c']) {
-    assert.deepEqual(sums(compareMonthly(rows,b,term)),[355,425]);
+  assert.equal(compareMonthly(rows,b,'').length,separate.length+2);
+  assert.deepEqual(sums(compareMonthly(rows,b,'a_b2c')),[0,400]);
+  for (const term of ['paopiao','love b2c','ning']) {
+    assert.deepEqual(sums(compareMonthly(rows,b,term)),[355,25]);
   }
   assert.deepEqual(sums(compareMonthly(rows,b,'website')),[1,0]);
+});
+
+test('synced owners stay in B2B even without agent IDs; shared sales remain separate', () => {
+  const owners = ['s04','s05'].map(sales_id => ({ sales_id }));
+  const people = ['Love Nana','LOVE MIKHAIL','Love Ning'];
+  const rows = compareMonthly(people.map(n => sale(n,'Surin',10)),b,'',[],[],owners);
+  assert.deepEqual(sums(rows.filter(r => r.channel === 'B2B')),[20,0]);
+  assert.deepEqual(sums(rows.filter(r => r.channel === 'shared')),[0,400]);
+  const roster = people.map(source_name => ({ source_name, programs:['Surin'] }));
+  const live = compareMonthly([b[0]],[b[0]],'',[],roster,owners);
+  assert.deepEqual(live.find(r => r.members).historical_members.map(m=>m.agent_name),['Love Ning']);
 });
