@@ -1,0 +1,71 @@
+// Monthly display aliases only. Never infer membership from a "Love" prefix.
+const normalize = s => String(s || '').toLowerCase().replace(/[\s'’]/g, '').replace('paopiao', 'powpiao');
+const team = new Set(`andaman b2c powpiao paopiao ning rung nun may boom nina kwang mind
+  oil&praew tai sun mam iris ying mikhail anastasiya anastasia anastasiia neena jin
+  bogdan zoom film flim noi toey nana music neem harry kwan mild nym`.split(/\s+/).map(s => 'love' + s));
+
+function compareMonthly(rowsA, rowsB, agentQuery) {
+  const merged = new Map();
+  const members = new Map();
+  const owners = new Set();
+  const group = { agent_key: 'group:love-b2c', agent_name: 'Love B2C', rate_agent_id: 'a_b2c',
+    program: '', amount_a: null, amount_b: null, children: [] };
+  const add = (row, key, amount) => { row[key] = (row[key] ?? 0) + Number(amount); };
+  function put(r, key) {
+    const internal = r.rate_agent_id === 'a_b2c' || team.has(normalize(r.agent_name));
+    const agent = internal ? group : r;
+    const k = `${agent.agent_key}|${r.program}`;
+    if (!merged.has(k)) merged.set(k, { agent_key: agent.agent_key, rate_agent_id: agent.rate_agent_id || null,
+      agent_name: agent.agent_name, owner_id: r.owner_id || null, owner_name: r.owner_name || 'Unassigned',
+      program: r.program, amount_a: null, amount_b: null });
+    const row = merged.get(k);
+    add(row, key, r.amount);
+    if (!row.rate_agent_id && r.rate_agent_id) row.rate_agent_id = r.rate_agent_id;
+    if (!row.owner_id && r.owner_id) { row.owner_id = r.owner_id; row.owner_name = r.owner_name; }
+    if (internal) {
+      const id = r.rate_agent_id === 'a_b2c' ? 'loveandaman' : normalize(r.agent_name);
+      if (!members.has(id)) members.set(id, {
+        agent_key: `member:${id}`, agent_name: r.agent_name, rate_agent_id: r.rate_agent_id,
+        owner_name: r.owner_name, program: '', amount_a: null, amount_b: null, trips: new Map(),
+      });
+      const member = members.get(id);
+      if (!member.trips.has(r.program)) member.trips.set(r.program, {
+        agent_key: member.agent_key, agent_name: member.agent_name, rate_agent_id: r.rate_agent_id,
+        owner_name: r.owner_name, program: r.program, amount_a: null, amount_b: null,
+      });
+      add(member, key, r.amount);
+      add(member.trips.get(r.program), key, r.amount);
+      owners.add(r.owner_name || 'Unassigned');
+      add(group, key, r.amount);
+    }
+    if ([r.agent_name, r.agent_code, r.rate_agent_id].some(matches) ||
+        (internal && normalize(r.agent_name).includes(normalize(agentQuery)))) row.match = true;
+  }
+  const matches = value => String(value || '').toLowerCase().includes(agentQuery);
+  const order = (x,y) => y.amount_b - x.amount_b || y.amount_a - x.amount_a ||
+    x.agent_name.localeCompare(y.agent_name) || x.program.localeCompare(y.program);
+  function finish(row) {
+    const a = row.amount_a || 0, difference = (row.amount_b || 0) - a;
+    return { ...row, difference, change_pct: a ? Math.round(difference / a * 1000) / 10 : null };
+  }
+  rowsA.forEach(r => put(r, 'amount_a'));
+  rowsB.forEach(r => put(r, 'amount_b'));
+  const rows = [];
+  let groupMatch = [group.agent_name, group.rate_agent_id, 'Love Andaman'].some(matches);
+  for (const { match, ...row } of merged.values()) {
+    if (row.agent_key === group.agent_key) {
+      groupMatch ||= match;
+      group.children.push(finish(row));
+    } else if (match) rows.push(finish(row));
+  }
+  if (groupMatch && group.children.length) {
+    group.owner_name = owners.size === 1 ? [...owners][0] : '—';
+    group.members = [...members.values()].map(({ trips, ...member }) =>
+      finish({ ...member, children: [...trips.values()].map(finish).sort(order) })).sort(order);
+    group.children.sort(order);
+    rows.push(finish(group));
+  }
+  return rows.sort(order);
+}
+
+module.exports = { compareMonthly };

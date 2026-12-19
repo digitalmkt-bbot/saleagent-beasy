@@ -3,6 +3,7 @@ const { q } = require('../db');
 const { wrap, isIsoDay } = require('./_util');
 const { checkOpsHealth, nextMonth, liveMonths, liveRows } = require('../live-performance');
 const { overview } = require('../rate-report-api');
+const { compareMonthly } = require('../love-b2c');
 
 router.get('/ops-health', wrap(async (_req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -51,10 +52,6 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
     const args = [companyId, `${month}-01`];
     let i = 3;
     if (req.query.program) { where.push(`p.name=$${i++}`); args.push(req.query.program); }
-    if (agentQ) {
-      where.push(`(COALESCE(c.name,m.source_name) ILIKE '%'||$${i}||'%' OR COALESCE(m.rate_agent_id,'') ILIKE '%'||$${i}||'%')`);
-      args.push(agentQ); i++;
-    }
     // Sales users only see their own assigned agents. Managers/admins can select any owner.
     if (ownerFilter === 'unassigned') where.push('c.owner_user_id IS NULL');
     else if (ownerFilter) { where.push(`c.owner_user_id=$${i++}`); args.push(+ownerFilter); }
@@ -72,29 +69,13 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
   async function liveMonthRows(month) {
     return (await liveRows(companyId, month)).filter(r =>
       (!req.query.program || r.program === req.query.program) &&
-      (!agentQ || [r.agent_name, r.agent_code, r.rate_agent_id].some(v => String(v || '').toLowerCase().includes(agentQ))) &&
       (ownerFilter === 'unassigned' ? !r.owner_id : !ownerFilter || String(r.owner_id) === ownerFilter));
   }
   const monthRows = m => !m ? [] : isLiveMonth(m) ? liveMonthRows(m) : importedRows(m);
 
   const [rowsA, rowsB] = await Promise.all([monthRows(monthA), monthB === monthA ? [] : monthRows(monthB)]);
-  const merged = new Map();
-  const put = (r, key) => {
-    const k = `${r.agent_key}|${r.program}`;
-    if (!merged.has(k)) merged.set(k, { agent_key: r.agent_key, rate_agent_id: r.rate_agent_id || null, agent_name: r.agent_name,
-      owner_id: r.owner_id || null, owner_name: r.owner_name || 'Unassigned', program: r.program, amount_a: null, amount_b: null });
-    const o = merged.get(k);
-    o[key] = (o[key] || 0) + (+r.amount || 0);
-    if (!o.rate_agent_id && r.rate_agent_id) o.rate_agent_id = r.rate_agent_id;
-    if (!o.owner_id && r.owner_id) { o.owner_id = r.owner_id; o.owner_name = r.owner_name; }
-  };
-  rowsA.forEach(r => put(r, 'amount_a'));
-  (monthB === monthA ? rowsA : rowsB).forEach(r => put(r, 'amount_b'));
-  const rows = [...merged.values()].map(o => {
-    const a = o.amount_a || 0, b = o.amount_b || 0;
-    return { ...o, difference: b - a, change_pct: a ? Math.round((b - a) / a * 1000) / 10 : null };
-  }).sort((x, y) => (y.amount_b || 0) - (x.amount_b || 0) || (y.amount_a || 0) - (x.amount_a || 0)
-    || String(x.agent_name).localeCompare(String(y.agent_name)));
+  // Search after owner/program restrictions so matching a member shows the whole visible group.
+  const rows = compareMonthly(rowsA, monthB === monthA ? rowsA : rowsB, agentQ);
 
   const [programResult, ownerResult] = await Promise.all([
     q('SELECT name FROM performance_program WHERE company_id=$1 AND is_active ORDER BY name', [companyId]),
