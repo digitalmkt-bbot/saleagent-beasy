@@ -251,8 +251,9 @@ export default function AgentPerformanceCompare() {
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
           {mode === 'monthly' && <>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontWeight: 600 }}>
-              <input type="checkbox" checked={byOwner} onChange={e => setByOwner(e.target.checked)} style={{ accentColor: 'var(--brand)' }} />
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, margin: 0, whiteSpace: 'nowrap', cursor: 'pointer', fontWeight: 600 }}>
+              <input type="checkbox" checked={byOwner} onChange={e => setByOwner(e.target.checked)}
+                style={{ accentColor: 'var(--brand)', width: 16, height: 16, margin: 0, flexShrink: 0 }} />
               {L('จัดกลุ่มตามเซลส์ผู้รับผิดชอบ', 'Group by sales owner')}
             </label>
             {grouped && groups.length > 0 && <button type="button" style={{ ...control, cursor: 'pointer' }}
