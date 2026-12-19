@@ -13,7 +13,7 @@ const a = [
 const b = [sale('Love Andaman', 'Similan', 400, 'a_b2c'), sale('Love Ning', 'Surin', 25)];
 const sums = rows => ['amount_a','amount_b'].map(k => rows.reduce((s,r) => s + r[k], 0));
 
-test('historical staff aliases group with B2C but separate live accounts remain independent', () => {
+test('an existing Rate ID overrides a historical alias', () => {
   const live = [
     sale('Love Andaman', 'Similan', 5865300, 'a_b2c'),
     sale('LOVE IRIS', 'Similan', 62300, 'iris'),
@@ -24,12 +24,36 @@ test('historical staff aliases group with B2C but separate live accounts remain 
   const history = [...a, { ...sale('Love Iris', 'Similan', 18400, 'iris'), imported: true }];
   const result = compareMonthly(history, live, '');
   assert.deepEqual(sums(result), [18755, 5990500]);
-  assert.deepEqual(sums(result.filter(r => r.children)), [18755, 5865300]);
+  assert.deepEqual(sums(result.filter(r => r.children)), [355, 5865300]);
   assert.equal(result.length, 5);
   const [group] = compareMonthly(live, live, 'love b2c');
   assert.deepEqual(group.members.map(m => m.agent_name), ['Love Andaman']);
   assert.deepEqual(compareMonthly(live, live, 'powpiao'), []);
-  assert.deepEqual(compareMonthly([sale('Love Nym', 'Surin', 100)], [], 'love b2c'), []);
+});
+
+test('match historical staff by name or code, including accounts with no live sales', () => {
+  const accounts = [
+    { id: 42, name: 'LOVE IRIS', rate_agent_id: 'iris' },
+    { id: 45, name: 'Mam', ref_code: 'LOVEMAM', rate_agent_id: 'mam' },
+    { id: 47, name: 'Love Nym', rate_agent_id: 'nym' },
+    { id: 48, name: 'Love Neem', rate_agent_id: 'neem' },
+  ];
+  const history = [...a, ...['Love  Iris','Love Mam','Love Nym','Love Neem'].map(n=>sale(n,'Surin',100))];
+  const live = [{ ...sale('LOVE IRIS','Surin',200,'iris'), agent_key:'42' }];
+  const rows = compareMonthly(history,live,'',accounts);
+  assert.deepEqual(sums(rows),[755,200]);
+  assert.deepEqual(sums(rows.filter(r=>r.children)),[355,0]);
+  assert.equal(rows.length,5);
+  assert.deepEqual(sums(rows.filter(r=>r.rate_agent_id==='iris')),[100,200]);
+  assert.deepEqual(sums(compareMonthly(history,[],'lovemam',accounts)),[100,0]);
+  assert.deepEqual(sums(compareMonthly(history,[],'love b2c',accounts)),[355,0]);
+});
+
+test('ambiguous account names neither duplicate sales nor fall back to B2C', () => {
+  const accounts = [1,2].map(id=>({ id, name:'Love Ning', rate_agent_id:`ning${id}` }));
+  const rows = compareMonthly(a,[],'',accounts);
+  assert.deepEqual(sums(rows),[355,0]);
+  assert.deepEqual(sums(rows.filter(r=>r.children)),[300,0]);
 });
 
 test('both breakdowns reconcile and preserve individual trips without attributing anonymous sales', () => {
