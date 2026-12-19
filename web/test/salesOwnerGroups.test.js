@@ -40,6 +40,21 @@ const b2c = { ...trip('Love Andaman B2C','',70,100,'a_b2c'),
 const sales = [b2c, trip('PEGAS','Similan',100,250,'a1'), trip('PEGAS','Surin',50,50,'a1'),
   trip('Unknown','Surin',20,5)];
 
+test('shared revenue stays separate from unavailable named sales and rate owners', () => {
+  const rows = [
+    { ...trip('Shared','Similan',100,200,'a_b2c'), channel:'shared' },
+    { ...trip('Love Nana','Surin',50,0), channel:'B2B' },
+    { ...trip('Staff','',null,null), members:[], historical_members:[b2c.members[0]],
+      children:[], unavailableA:true, unavailableB:true, rosterOnly:true },
+  ];
+  for (const split of [true,false]) {
+    const groups = monthlyDisplay(rows,'channel',split,'',true,true);
+    assert.deepEqual(groups.map(g=>[g.owner_name,g.amount_b]),[['Love Andaman B2C',0],['shared',200],['B2B',0]]);
+    assert.ok(groups[0].unavailableA && groups[0].unavailableB);
+    assert.equal(groups[2].entries[0].agent_name,'Love Nana');
+  }
+});
+
 test('all six monthly layouts reconcile, including B2C and unclassified rows', () => {
   const totals = list => ['amount_a','amount_b'].map(k => list.reduce((n,r) => n + Number(r[k] || 0),0));
   for (const view of ['owner','agent','channel']) for (const split of [true,false]) {
