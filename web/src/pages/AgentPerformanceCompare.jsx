@@ -36,6 +36,9 @@ export default function AgentPerformanceCompare() {
   const [owner, setOwner] = useState('');
   const [agentInput, setAgentInput] = useState('');
   const [agent, setAgent] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const [byMember, setByMember] = useState(false);
+  const [openMember, setOpenMember] = useState('');
   const [sort, setSort] = useState('');           // '' | 'diff_desc' | 'diff_asc'
   const [mode, setMode] = useState('monthly');    // 'monthly' | 'range' (เลือกช่วงวันที่ วัน/สัปดาห์)
   const _mon = mondayOf(new Date());
@@ -85,8 +88,14 @@ export default function AgentPerformanceCompare() {
   // ---- Export (CSV / Excel) จากแถวที่กรอง+เรียงแล้ว ----
   function exportTable() {
     const head = ['Agent', 'Agent ID', L('เซลส์ผู้รับผิดชอบ', 'Sales owner'), L('โปรแกรม', 'Program'), labelA, labelB, L('เปลี่ยนแปลง', 'Change'), '%'];
-    const body = sortedRows.map(r => [r.agent_name || '', r.rate_agent_id || '', r.owner_name || '', r.program || '',
-      Math.round(+r.amount_a || 0), Math.round(+r.amount_b || 0), Math.round(+r.difference || 0), r.change_pct == null ? '' : +r.change_pct]);
+    // Export either the group total or its program rows, never both.
+    const body = sortedRows.flatMap(r => {
+      if (!expanded || !r.children) return [r];
+      if (!byMember) return r.children;
+      return r.members.flatMap(m => openMember === m.agent_key ? m.children : [m]);
+    }).map(r =>
+      [r.agent_name || '', r.rate_agent_id || '', r.owner_name || '', r.program || '',
+        +r.amount_a || 0, +r.amount_b || 0, +r.difference || 0, r.change_pct == null ? '' : +r.change_pct]);
     return { head, body };
   }
   function dl(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); }
@@ -109,6 +118,13 @@ export default function AgentPerformanceCompare() {
   const control = { background: 'var(--glass)', border: '1px solid var(--glass-border)', borderRadius: 10, padding: '8px 10px', color: 'var(--ink)', fontSize: 12.5, fontWeight: 600 };
   const months = data?.months || [];
   const apply = (a, b) => { setMonthA(a); setMonthB(b); };
+  function visibleRows(row) {
+    if (!row.children || !expanded) return [row];
+    const details = byMember ? row.members.flatMap(m => [
+      m, ...(openMember === m.agent_key ? m.children : []),
+    ]) : row.children;
+    return [row, { groupControls: true }, ...details.map(r => ({ ...r, detail: true }))];
+  }
 
   return (
     <div className="card" style={{ marginTop: 14 }}>
@@ -214,11 +230,26 @@ export default function AgentPerformanceCompare() {
         <div style={{ overflow: 'auto', maxHeight: 560 }}>
           <table>
             <thead><tr><th>{t('Agent')}</th><th>{t('เซลส์ผู้รับผิดชอบ')}</th><th>{t('โปรแกรม')}</th><th style={{ textAlign: 'right' }}>{labelA}</th><th style={{ textAlign: 'right' }}>{labelB}</th><th style={{ textAlign: 'right', cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }} onClick={() => setSort(x => x === 'diff_desc' ? 'diff_asc' : 'diff_desc')} title={L('คลิกเพื่อเรียงตามการเปลี่ยนแปลง', 'Click to sort by change')}>{t('เปลี่ยนแปลง')} <span style={{ fontSize: 10, color: (sort === 'diff_desc' || sort === 'diff_asc') ? '#FF4B26' : 'var(--muted)' }}>{sort === 'diff_asc' ? '▲' : sort === 'diff_desc' ? '▼' : '↕'}</span></th></tr></thead>
-            <tbody>{sortedRows.length ? sortedRows.map((r, i) => {
+            <tbody>{sortedRows.length ? sortedRows.flatMap(visibleRows).map((r, i) => {
+              if (r.groupControls) return <tr key="love-controls"><td colSpan={6}>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {[L('แยกตามโปรแกรม', 'By program'), L('แยกตามรายชื่อ', 'By team member')].map((label, index) =>
+                    <button type="button" key={label} aria-pressed={byMember === !!index} onClick={() => setByMember(!!index)}
+                      style={{ ...control, cursor: 'pointer', ...(byMember === !!index ? { background: '#FF4B26', color: '#fff' } : {}) }}>{label}</button>)}
+                </div>
+              </td></tr>;
+              const isOpen = r.detail ? openMember === r.agent_key : expanded;
               const a = +r.amount_a || 0, b = +r.amount_b || 0, positive = +r.difference >= 0;
-              return <tr key={`${r.agent_key}-${r.program}-${i}`}>
-                <td><b>{r.agent_name}</b>{r.rate_agent_id && <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>{r.rate_agent_id}</div>}</td>
-                <td style={{ fontSize: 12 }}>{r.owner_name}</td><td>{r.program}</td>
+              return <tr key={`${r.agent_key}-${r.program}-${i}`} style={r.detail ? { background: 'rgba(255,75,38,.045)' } : undefined}>
+                <td>{r.children ? <button type="button" aria-expanded={isOpen}
+                  onClick={() => r.detail ? setOpenMember(isOpen ? '' : r.agent_key) : setExpanded(x => !x)}
+                  style={{ ...control, whiteSpace: 'nowrap', cursor: 'pointer', padding: '8px 6px' }}>
+                  <span aria-hidden="true" style={{ color: '#FF4B26' }}>{isOpen ? '▾' : '▸'}</span> {r.agent_name}
+                </button> : r.detail ? <span style={{ paddingLeft: 12 }}>↳ {r.program}</span> : <>
+                  <b>{r.agent_name}</b>{r.rate_agent_id && <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>{r.rate_agent_id}</div>}
+                </>}</td>
+                <td style={{ fontSize: 12 }}>{r.detail && !r.children ? '' : r.owner_name}</td>
+                <td>{r.children ? `${r.children.length} ${L('โปรแกรม', 'programs')}` : r.detail ? '' : r.program}</td>
                 <td style={{ textAlign: 'right', minWidth: 125 }}><div>{baht(a)}</div><div style={{ height: 4, background: 'var(--line)', borderRadius: 4, marginTop: 4 }}><div style={{ height: 4, width: a / max * 100 + '%', background: '#1A191D', borderRadius: 4 }} /></div></td>
                 <td style={{ textAlign: 'right', minWidth: 125 }}><div>{baht(b)}</div><div style={{ height: 4, background: 'var(--line)', borderRadius: 4, marginTop: 4 }}><div style={{ height: 4, width: b / max * 100 + '%', background: '#FF4B26', borderRadius: 4 }} /></div></td>
                 <td style={{ textAlign: 'right', color: positive ? '#15803D' : '#BE123C', fontWeight: 800 }}>{r.difference >= 0 ? '+' : ''}{money(r.difference)}<div style={{ fontSize: 10.5 }}>{pct(r.change_pct)}</div></td>
