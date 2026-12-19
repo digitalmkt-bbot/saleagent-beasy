@@ -19,12 +19,12 @@ function accountIndex(accounts) {
   return index;
 }
 
-function compareMonthly(rowsA, rowsB, agentQuery, accounts = []) {
+function compareMonthly(rowsA, rowsB, agentQuery, accounts = [], roster = []) {
   const directory = accountIndex(accounts);
   const merged = new Map();
   const members = new Map();
   const owners = new Set();
-  const group = { agent_key: 'group:love-b2c', agent_name: 'Love B2C', rate_agent_id: 'a_b2c',
+  const group = { agent_key: 'group:love-b2c', agent_name: 'Love Andaman B2C', rate_agent_id: 'a_b2c',
     program: '', amount_a: null, amount_b: null, children: [] };
   const add = (row, key, amount) => { row[key] = (row[key] ?? 0) + Number(amount); };
   function put(r, key) {
@@ -73,7 +73,18 @@ function compareMonthly(rowsA, rowsB, agentQuery, accounts = []) {
   rowsA.forEach(r => put(r, 'amount_a'));
   rowsB.forEach(r => put(r, 'amount_b'));
   const rows = [];
-  let groupMatch = [group.agent_name, group.rate_agent_id, 'Love Andaman'].some(matches);
+  const names = new Map();
+  for (const { source_name: name, programs } of roster) {
+    const id = normalize(name);
+    if (!team.has(id) || directory.has(id) || ['loveandaman','loveb2c'].includes(id)) continue;
+    if (!names.has(id)) names.set(id, { agent_key: `member:${id}`, agent_name: name.trim().replace(/\s+/g, ' '), programs: new Set() });
+    for (const program of programs) names.get(id).programs.add(program);
+  }
+  group.historical_members = [...names.values()].map(({ programs, ...member }) => ({
+    ...member, children: [...programs].sort().map(program => ({ ...member, program })),
+  }));
+  let groupMatch = [group.agent_name, group.rate_agent_id, 'Love B2C'].some(matches)
+    || [...names.keys()].some(id => id.includes(normalize(agentQuery)));
   for (const { match, ...row } of merged.values()) {
     if (row.agent_key === group.agent_key) {
       groupMatch ||= match;
