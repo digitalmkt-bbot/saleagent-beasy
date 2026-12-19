@@ -127,7 +127,7 @@ export default function AgentPerformanceCompare() {
       const members = memberRows(r).filter(m => !m.expandedMember);
       return members;
     }).map(r =>
-      [...(channels ? [r.channel] : []), r.agent_name || '', r.rate_agent_id || '', r.owner_name || '', r.program || '',
+      [...(channels ? [r.channel] : []), r.agent_name || '', r.rate_agent_id || '', ownerLabel(r.owner_name) || '', r.program || '',
         r.unavailableA ? '' : +r.amount_a || 0, r.unavailableB ? '' : +r.amount_b || 0,
         r.unavailableA || r.unavailableB ? '' : +r.difference || 0,
         r.unavailableA || r.unavailableB || r.change_pct == null ? '' : +r.change_pct]);
@@ -168,8 +168,10 @@ export default function AgentPerformanceCompare() {
     ? [g, ...g.entries.flatMap(row => visibleRows(row, g.ownerKey))] : [g]) : display.flatMap(row => visibleRows(row));
   const sourceNote = L('รายชื่อและโปรแกรมจาก Excel ย้อนหลัง · — หมายถึงไม่มียอดรายบุคคล ยอดบัญชี Love Andaman (a_b2c) แสดงแยกต่างหาก',
     'Historical names and trips come from Excel. A dash means individual sales are unavailable. The shared Love Andaman account (a_b2c) is shown separately.');
+  const ownerLabel = name => mode === 'monthly' && name === 'Unassigned'
+    ? L('OTA/ช่องทางที่อื่น ๆ', 'OTA/Other channels') : name;
   const groupName = g => channels && g.owner_name === 'shared' ? L('บัญชีรวม · ไม่ระบุผู้ขาย', 'Shared account · seller unknown')
-    : channels && g.owner_name === 'Unclassified' ? L('ยังไม่จัดกลุ่ม', 'Unclassified') : g.owner_name;
+    : channels && g.owner_name === 'Unclassified' ? L('ยังไม่จัดกลุ่ม', 'Unclassified') : ownerLabel(g.owner_name);
 
   return (
     <div className="card" style={{ marginTop: 14 }}>
@@ -244,7 +246,7 @@ export default function AgentPerformanceCompare() {
           <select value={owner} onChange={e => setOwner(e.target.value)} style={{ ...control, maxWidth: 240 }}>
             <option value="">{t('ทุกเซลส์')}</option>
             {(data?.owners || []).map(o => <option key={o.id} value={o.id}>{o.display_name}{o.assigned_agents != null ? ` (${o.assigned_agents})` : ''}</option>)}
-            <option value="unassigned">Unassigned</option>
+            <option value="unassigned">{ownerLabel('Unassigned')}</option>
           </select>
         </label>
         </>}
@@ -340,7 +342,7 @@ export default function AgentPerformanceCompare() {
                 </span> : <>
                   <b>{r.agent_name}</b>{r.rate_agent_id && <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>{r.rate_agent_id}</div>}
                 </>}</td>
-                {!grouped && <td style={{ fontSize: 12 }}>{r.detail && !r.children ? '' : r.owner_name}</td>}
+                {!grouped && <td style={{ fontSize: 12 }}>{r.detail && !r.children ? '' : ownerLabel(r.owner_name)}</td>}
                 <td>{r.children ? `${r.children.length} ${r.unavailableA && r.unavailableB
                   ? L('โปรแกรมย้อนหลัง', 'historical programs') : L('โปรแกรม', 'programs')}` : r.detail ? '' : r.program}</td>
                 </>}
