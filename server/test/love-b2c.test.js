@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { compareMonthly } = require('../src/love-b2c');
 
 const sale = (name, program, amount, id) => ({
-  agent_name: name, agent_key: id || name, rate_agent_id: id, program, amount,
+  agent_name: name, agent_key: id || name, rate_agent_id: id, program, amount, imported: !id,
 });
 const a = [
   sale('Love Powpiao', 'Similan', 125),
@@ -12,6 +12,25 @@ const a = [
 ];
 const b = [sale('Love Andaman', 'Similan', 400, 'a_b2c'), sale('Love Ning', 'Surin', 25)];
 const sums = rows => ['amount_a','amount_b'].map(k => rows.reduce((s,r) => s + r[k], 0));
+
+test('historical staff aliases group with B2C but separate live accounts remain independent', () => {
+  const live = [
+    sale('Love Andaman', 'Similan', 5865300, 'a_b2c'),
+    sale('LOVE IRIS', 'Similan', 62300, 'iris'),
+    sale('Love Nym', 'Surin', 46800, 'nym'),
+    sale('Love Neem', 'Similan', 10000, 'neem'),
+    sale('Love Mam', 'Surin', 6100, 'mam'),
+  ];
+  const history = [...a, { ...sale('Love Iris', 'Similan', 18400, 'iris'), imported: true }];
+  const result = compareMonthly(history, live, '');
+  assert.deepEqual(sums(result), [18755, 5990500]);
+  assert.deepEqual(sums(result.filter(r => r.children)), [18755, 5865300]);
+  assert.equal(result.length, 5);
+  const [group] = compareMonthly(live, live, 'love b2c');
+  assert.deepEqual(group.members.map(m => m.agent_name), ['Love Andaman']);
+  assert.deepEqual(compareMonthly(live, live, 'powpiao'), []);
+  assert.deepEqual(compareMonthly([sale('Love Nym', 'Surin', 100)], [], 'love b2c'), []);
+});
 
 test('both breakdowns reconcile and preserve individual trips without attributing anonymous sales', () => {
   const rows = compareMonthly(a,b,'');
