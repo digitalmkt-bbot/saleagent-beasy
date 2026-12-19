@@ -73,9 +73,15 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
   }
   const monthRows = m => !m ? [] : isLiveMonth(m) ? liveMonthRows(m) : importedRows(m);
 
-  const [rowsA, rowsB] = await Promise.all([monthRows(monthA), monthB === monthA ? [] : monthRows(monthB)]);
+  const [rowsA, rowsB, accounts] = await Promise.all([
+    monthRows(monthA), monthB === monthA ? [] : monthRows(monthB),
+    isLiveMonth(monthA) && isLiveMonth(monthB) ? [] :
+      q(`SELECT id, name, ref_code, rate_agent_id FROM customer
+         WHERE company_id=$1 AND NULLIF(trim(rate_agent_id),'') IS NOT NULL
+           AND (trim(name) ILIKE 'love%' OR trim(ref_code) ILIKE 'love%')`, [companyId]).then(r => r.rows),
+  ]);
   // Search after owner/program restrictions so matching a member shows the whole visible group.
-  const rows = compareMonthly(rowsA, monthB === monthA ? rowsA : rowsB, agentQ);
+  const rows = compareMonthly(rowsA, monthB === monthA ? rowsA : rowsB, agentQ, accounts);
 
   const [programResult, ownerResult] = await Promise.all([
     q('SELECT name FROM performance_program WHERE company_id=$1 AND is_active ORDER BY name', [companyId]),

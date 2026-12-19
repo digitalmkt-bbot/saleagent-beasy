@@ -2,9 +2,25 @@
 const normalize = s => String(s || '').toLowerCase().replace(/[\s'’]/g, '').replace('paopiao', 'powpiao');
 const team = new Set(`andaman b2c powpiao paopiao ning rung nun may boom nina kwang mind
   oil&praew tai sun mam iris ying mikhail anastasiya anastasia anastasiia neena jin
-  bogdan zoom film flim noi toey nana music neem harry kwan mild`.split(/\s+/).map(s => 'love' + s));
+  bogdan zoom film flim noi toey nana music neem harry kwan mild nym`.split(/\s+/).map(s => 'love' + s));
 
-function compareMonthly(rowsA, rowsB, agentQuery) {
+// Look up accounts even when they had no sales in either month. Do not change
+// CRM ownership or use inferred name matches to grant access to sales rows.
+function accountIndex(accounts) {
+  const index = new Map();
+  for (const account of accounts) {
+    for (const name of [account.name, account.ref_code]) {
+      const key = normalize(name);
+      if (!team.has(key)) continue;
+      if (!index.has(key)) index.set(key, account);
+      else if (index.get(key)?.id !== account.id) index.set(key, null);
+    }
+  }
+  return index;
+}
+
+function compareMonthly(rowsA, rowsB, agentQuery, accounts = []) {
+  const directory = accountIndex(accounts);
   const merged = new Map();
   const members = new Map();
   const owners = new Set();
@@ -12,8 +28,13 @@ function compareMonthly(rowsA, rowsB, agentQuery) {
     program: '', amount_a: null, amount_b: null, children: [] };
   const add = (row, key, amount) => { row[key] = (row[key] ?? 0) + Number(amount); };
   function put(r, key) {
-    // Staff names identify historical Excel sales only. Rate has separate agent accounts.
-    const internal = r.rate_agent_id === 'a_b2c' || (r.imported && team.has(normalize(r.agent_name)));
+    const name = normalize(r.agent_name);
+    const alias = r.imported && !r.rate_agent_id && team.has(name);
+    const account = alias && directory.get(name);
+    if (account) r = { ...r, agent_key: String(account.id), rate_agent_id: account.rate_agent_id,
+      agent_code: account.ref_code };
+    // Ambiguous matches stay separate; only genuinely unmatched staff aliases fall back to B2C.
+    const internal = r.rate_agent_id === 'a_b2c' || (alias && !directory.has(name));
     const agent = internal ? group : r;
     const k = `${agent.agent_key}|${r.program}`;
     if (!merged.has(k)) merged.set(k, { agent_key: agent.agent_key, rate_agent_id: agent.rate_agent_id || null,
