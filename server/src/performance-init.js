@@ -1,6 +1,17 @@
 const { q } = require('./db');
 
+const dailySchema = `CREATE TABLE IF NOT EXISTS agent_daily_performance (
+  company_id bigint NOT NULL REFERENCES company(id),
+  trip_day date NOT NULL,
+  source_name text NOT NULL,
+  bookings integer NOT NULL CHECK (bookings > 0),
+  sales_amount numeric(18,2) NOT NULL,
+  file_hash char(64) NOT NULL,
+  PRIMARY KEY (company_id, trip_day, source_name)
+)`;
+
 async function ensurePerformanceSchema() {
+  await q(dailySchema);
   await q(`
     CREATE TABLE IF NOT EXISTS performance_import_batch (
       id BIGSERIAL PRIMARY KEY,
@@ -104,4 +115,4 @@ async function ensurePerformanceSchema() {
   `);
 }
 
-module.exports = { ensurePerformanceSchema };
+module.exports = { ensurePerformanceSchema, dailySchema };
