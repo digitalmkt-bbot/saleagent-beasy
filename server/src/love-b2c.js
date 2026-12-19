@@ -2,7 +2,7 @@
 const normalize = s => String(s || '').toLowerCase().replace(/[\s'’]/g, '').replace('paopiao', 'powpiao');
 const team = new Set(`andaman b2c powpiao paopiao ning rung nun may boom nina kwang mind
   oil&praew tai sun mam iris ying mikhail anastasiya anastasia anastasiia neena jin
-  bogdan zoom film flim noi toey nana music neem harry kwan mild nym`.split(/\s+/).map(s => 'love' + s));
+  bogdan zoom film flim noi toey nana music neem harry kwan mild`.split(/\s+/).map(s => 'love' + s));
 
 function compareMonthly(rowsA, rowsB, agentQuery) {
   const merged = new Map();
@@ -12,7 +12,8 @@ function compareMonthly(rowsA, rowsB, agentQuery) {
     program: '', amount_a: null, amount_b: null, children: [] };
   const add = (row, key, amount) => { row[key] = (row[key] ?? 0) + Number(amount); };
   function put(r, key) {
-    const internal = r.rate_agent_id === 'a_b2c' || team.has(normalize(r.agent_name));
+    // Staff names identify historical Excel sales only. Rate has separate agent accounts.
+    const internal = r.rate_agent_id === 'a_b2c' || (r.imported && team.has(normalize(r.agent_name)));
     const agent = internal ? group : r;
     const k = `${agent.agent_key}|${r.program}`;
     if (!merged.has(k)) merged.set(k, { agent_key: agent.agent_key, rate_agent_id: agent.rate_agent_id || null,

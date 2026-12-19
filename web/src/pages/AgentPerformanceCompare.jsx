@@ -237,6 +237,11 @@ export default function AgentPerformanceCompare() {
                     <button type="button" key={label} aria-pressed={byMember === !!index} onClick={() => setByMember(!!index)}
                       style={{ ...control, cursor: 'pointer', ...(byMember === !!index ? { background: '#FF4B26', color: '#fff' } : {}) }}>{label}</button>)}
                 </div>
+                {byMember && data.sources?.[monthA] === 'live' && data.sources?.[monthB] === 'live' &&
+                  <div style={{ marginTop: 8, maxWidth: 'min(75vw, 680px)', whiteSpace: 'normal', fontSize: 12, color: 'var(--muted)' }}>
+                    {L('ทั้งสองเดือนแสดงเฉพาะบัญชี Love Andaman (a_b2c) หากต้องการดูรายชื่อเดิม เช่น Love Powpiao ให้เลือกเดือนที่นำเข้าจาก Excel',
+                      'Both months show only the Love Andaman account (a_b2c). Select an Excel month to see historical names such as Love Powpiao.')}
+                  </div>}
               </td></tr>;
               const isOpen = r.detail ? openMember === r.agent_key : expanded;
               const a = +r.amount_a || 0, b = +r.amount_b || 0, positive = +r.difference >= 0;

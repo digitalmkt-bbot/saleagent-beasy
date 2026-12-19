@@ -58,7 +58,7 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
     return (await q(`SELECT COALESCE(m.customer_id::text,NULLIF(m.rate_agent_id,''),'name:'||lower(trim(m.source_name))) AS agent_key,
         max(NULLIF(m.rate_agent_id,'')) AS rate_agent_id, max(COALESCE(c.name,m.source_name)) AS agent_name,
         max(c.owner_user_id) AS owner_id, max(COALESCE(u.display_name,'Unassigned')) AS owner_name,
-        p.name AS program, sum(m.sales_amount)::float AS amount
+        p.name AS program, sum(m.sales_amount)::float AS amount, true AS imported
       FROM agent_program_monthly_performance m
       JOIN performance_program p ON p.id=m.program_id
       LEFT JOIN customer c ON c.id=m.customer_id
