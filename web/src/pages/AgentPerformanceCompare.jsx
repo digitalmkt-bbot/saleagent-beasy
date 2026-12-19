@@ -245,7 +245,13 @@ export default function AgentPerformanceCompare() {
                   onClick={() => r.detail ? setOpenMember(isOpen ? '' : r.agent_key) : setExpanded(x => !x)}
                   style={{ ...control, whiteSpace: 'nowrap', cursor: 'pointer', padding: '8px 6px' }}>
                   <span aria-hidden="true" style={{ color: '#FF4B26' }}>{isOpen ? '▾' : '▸'}</span> {r.agent_name}
-                </button> : r.detail ? <span style={{ paddingLeft: 12 }}>↳ {r.program}</span> : <>
+                </button> : r.detail ? <span style={{ display: 'flex', alignItems: 'center', gap: 8, paddingInlineStart: 12 }}>
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none"
+                    stroke="var(--brand)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                    <path d="M4 3v5a5 5 0 0 0 5 5h7m-4-4 4 4-4 4" />
+                  </svg>
+                  {r.program}
+                </span> : <>
                   <b>{r.agent_name}</b>{r.rate_agent_id && <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>{r.rate_agent_id}</div>}
                 </>}</td>
                 <td style={{ fontSize: 12 }}>{r.detail && !r.children ? '' : r.owner_name}</td>
