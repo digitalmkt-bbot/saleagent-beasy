@@ -13,6 +13,23 @@ const a = [
 const b = [sale('Love Andaman', 'Similan', 400, 'a_b2c'), sale('Love Ning', 'Surin', 25)];
 const sums = rows => ['amount_a','amount_b'].map(k => rows.reduce((s,r) => s + r[k], 0));
 
+test('live reports list historical names without allocating any new sales', () => {
+  const live = [sale('Love Andaman','Similan',100,'a_b2c')];
+  const roster = ['Love Powpiao','Love  powpiao','Love Ning','Love Mam','Love Andaman','Love PR','Love Andaman Website']
+    .map((source_name,i) => ({ source_name, programs: i === 1 ? ['Similan','Surin'] : ['Similan'] }));
+  const accounts = [{ id: 1, name: 'LOVE MAM', rate_agent_id: 'mam' }];
+  for (const q of ['', 'paopiao', 'love b2c', 'love andaman b2c']) {
+    const [group] = compareMonthly(live, live, q, accounts, roster);
+    assert.equal(group.agent_name, 'Love Andaman B2C');
+    assert.deepEqual(group.historical_members.map(m=>m.agent_name), ['Love Powpiao','Love Ning']);
+    assert.deepEqual(group.historical_members[0].children.map(t=>t.program), ['Similan','Surin']);
+    assert.deepEqual(group.historical_members[1].children.map(t=>t.program), ['Similan']);
+    assert.deepEqual(sums(group.members),[100,100]);
+    assert.deepEqual(sums([group]),[100,100]);
+  }
+  assert.deepEqual(compareMonthly([], [], '', accounts, roster), []);
+});
+
 test('an existing Rate ID overrides a historical alias', () => {
   const live = [
     sale('Love Andaman', 'Similan', 5865300, 'a_b2c'),
@@ -60,7 +77,7 @@ test('both breakdowns reconcile and preserve individual trips without attributin
   const rows = compareMonthly(a,b,'');
   assert.equal(rows.length,1);
   const [group] = rows;
-  assert.equal(group.agent_name,'Love B2C');
+  assert.equal(group.agent_name,'Love Andaman B2C');
   for (const view of [rows,group.children,group.members,group.members.flatMap(m=>m.children)]) {
     assert.deepEqual(sums(view),[355,425]);
   }

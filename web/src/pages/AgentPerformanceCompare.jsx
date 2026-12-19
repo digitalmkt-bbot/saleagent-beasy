@@ -84,6 +84,17 @@ export default function AgentPerformanceCompare() {
   const summary = data?.summary || {};
   const labelA = mode === 'range' ? (data?.labelA || `${aFrom}~${aTo}`) : (monthA || '-');
   const labelB = mode === 'range' ? (data?.labelB || `${bFrom}~${bTo}`) : (monthB || '-');
+  const liveA = data?.sources?.[monthA] === 'live';
+  const liveB = data?.sources?.[monthB] === 'live';
+  function memberRows(group) {
+    const members = liveA && liveB && group.historical_members?.length ? group.historical_members : group.members;
+    return members.flatMap(m => {
+      const named = m.rate_agent_id !== 'a_b2c';
+      const flags = { unavailableA: named && liveA, unavailableB: named && liveB };
+      const trips = openMember === m.agent_key ? m.children.map(t => ({ ...t, ...flags })) : [];
+      return [{ ...m, ...flags, expandedMember: trips.length > 0 }, ...trips];
+    });
+  }
 
   // ---- Export (CSV / Excel) จากแถวที่กรอง+เรียงแล้ว ----
   function exportTable() {
@@ -92,10 +103,13 @@ export default function AgentPerformanceCompare() {
     const body = sortedRows.flatMap(r => {
       if (!expanded || !r.children) return [r];
       if (!byMember) return r.children;
-      return r.members.flatMap(m => openMember === m.agent_key ? m.children : [m]);
+      const members = memberRows(r).filter(m => !m.expandedMember);
+      return liveA && liveB && r.historical_members?.length ? [r, ...members] : members;
     }).map(r =>
       [r.agent_name || '', r.rate_agent_id || '', r.owner_name || '', r.program || '',
-        +r.amount_a || 0, +r.amount_b || 0, +r.difference || 0, r.change_pct == null ? '' : +r.change_pct]);
+        r.unavailableA ? '' : +r.amount_a || 0, r.unavailableB ? '' : +r.amount_b || 0,
+        r.unavailableA || r.unavailableB ? '' : +r.difference || 0,
+        r.unavailableA || r.unavailableB || r.change_pct == null ? '' : +r.change_pct]);
     return { head, body };
   }
   function dl(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); }
@@ -120,9 +134,7 @@ export default function AgentPerformanceCompare() {
   const apply = (a, b) => { setMonthA(a); setMonthB(b); };
   function visibleRows(row) {
     if (!row.children || !expanded) return [row];
-    const details = byMember ? row.members.flatMap(m => [
-      m, ...(openMember === m.agent_key ? m.children : []),
-    ]) : row.children;
+    const details = byMember ? memberRows(row) : row.children;
     return [row, { groupControls: true }, ...details.map(r => ({ ...r, detail: true }))];
   }
 
@@ -237,10 +249,10 @@ export default function AgentPerformanceCompare() {
                     <button type="button" key={label} aria-pressed={byMember === !!index} onClick={() => setByMember(!!index)}
                       style={{ ...control, cursor: 'pointer', ...(byMember === !!index ? { background: '#FF4B26', color: '#fff' } : {}) }}>{label}</button>)}
                 </div>
-                {byMember && data.sources?.[monthA] === 'live' && data.sources?.[monthB] === 'live' &&
+                {byMember && (liveA || liveB) &&
                   <div style={{ marginTop: 8, maxWidth: 'min(75vw, 680px)', whiteSpace: 'normal', fontSize: 12, color: 'var(--muted)' }}>
-                    {L('ทั้งสองเดือนแสดงเฉพาะบัญชี Love Andaman (a_b2c) หากต้องการดูรายชื่อเดิม เช่น Love Powpiao ให้เลือกเดือนที่นำเข้าจาก Excel',
-                      'Both months show only the Love Andaman account (a_b2c). Select an Excel month to see historical names such as Love Powpiao.')}
+                    {L('รายชื่อและโปรแกรมจาก Excel ย้อนหลัง · ระบบ Rate แสดงยอดรวม B2C เท่านั้น เครื่องหมาย — หมายถึงไม่มียอดแยกรายบุคคล',
+                      'Names and trips are from historical Excel reports. Rate provides a B2C total only. A dash means individual sales are unavailable.')}
                   </div>}
               </td></tr>;
               const isOpen = r.detail ? openMember === r.agent_key : expanded;
@@ -260,10 +272,18 @@ export default function AgentPerformanceCompare() {
                   <b>{r.agent_name}</b>{r.rate_agent_id && <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>{r.rate_agent_id}</div>}
                 </>}</td>
                 <td style={{ fontSize: 12 }}>{r.detail && !r.children ? '' : r.owner_name}</td>
-                <td>{r.children ? `${r.children.length} ${L('โปรแกรม', 'programs')}` : r.detail ? '' : r.program}</td>
-                <td style={{ textAlign: 'right', minWidth: 125 }}><div>{baht(a)}</div><div style={{ height: 4, background: 'var(--line)', borderRadius: 4, marginTop: 4 }}><div style={{ height: 4, width: a / max * 100 + '%', background: '#1A191D', borderRadius: 4 }} /></div></td>
-                <td style={{ textAlign: 'right', minWidth: 125 }}><div>{baht(b)}</div><div style={{ height: 4, background: 'var(--line)', borderRadius: 4, marginTop: 4 }}><div style={{ height: 4, width: b / max * 100 + '%', background: '#FF4B26', borderRadius: 4 }} /></div></td>
-                <td style={{ textAlign: 'right', color: positive ? '#15803D' : '#BE123C', fontWeight: 800 }}>{r.difference >= 0 ? '+' : ''}{money(r.difference)}<div style={{ fontSize: 10.5 }}>{pct(r.change_pct)}</div></td>
+                <td>{r.children ? `${r.children.length} ${r.unavailableA && r.unavailableB
+                  ? L('โปรแกรมย้อนหลัง', 'historical programs') : L('โปรแกรม', 'programs')}` : r.detail ? '' : r.program}</td>
+                {[a,b].map((amount,index) => <td key={index} style={{ textAlign: 'right', minWidth: 125 }}>
+                  {(index ? r.unavailableB : r.unavailableA) ? '—' : <>
+                    <div>{baht(amount)}</div>
+                    <div style={{ height: 4, background: 'var(--line)', borderRadius: 4, marginTop: 4 }}>
+                      <div style={{ height: 4, width: amount / max * 100 + '%', background: index ? '#FF4B26' : '#1A191D', borderRadius: 4 }} />
+                    </div>
+                  </>}
+                </td>)}
+                {r.unavailableA || r.unavailableB ? <td style={{ textAlign: 'right' }}>—</td> :
+                  <td style={{ textAlign: 'right', color: positive ? '#15803D' : '#BE123C', fontWeight: 800 }}>{r.difference >= 0 ? '+' : ''}{money(r.difference)}<div style={{ fontSize: 10.5 }}>{pct(r.change_pct)}</div></td>}
               </tr>;
             }) : <tr><td colSpan="6" className="empty">{t('ไม่พบข้อมูล')}</td></tr>}</tbody>
           </table>

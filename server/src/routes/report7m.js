@@ -73,15 +73,25 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
   }
   const monthRows = m => !m ? [] : isLiveMonth(m) ? liveMonthRows(m) : importedRows(m);
 
-  const [rowsA, rowsB, accounts] = await Promise.all([
+  const liveOnly = isLiveMonth(monthA) && isLiveMonth(monthB);
+  const [rowsA, rowsB, accounts, roster] = await Promise.all([
     monthRows(monthA), monthB === monthA ? [] : monthRows(monthB),
-    isLiveMonth(monthA) && isLiveMonth(monthB) ? [] :
-      q(`SELECT id, name, ref_code, rate_agent_id FROM customer
+    q(`SELECT id, name, ref_code, rate_agent_id FROM customer
          WHERE company_id=$1 AND NULLIF(trim(rate_agent_id),'') IS NOT NULL
            AND (trim(name) ILIKE 'love%' OR trim(ref_code) ILIKE 'love%')`, [companyId]).then(r => r.rows),
+    // Historical names are context only. Never carry amounts into a live month.
+    liveOnly ? q(`SELECT m.source_name, array_agg(DISTINCT p.name ORDER BY p.name) AS programs
+      FROM agent_program_monthly_performance m
+      JOIN performance_program p ON p.id=m.program_id
+      LEFT JOIN customer c ON c.id=m.customer_id AND c.company_id=m.company_id
+      WHERE m.company_id=$1 AND m.source_name ILIKE 'love%' AND NULLIF(m.rate_agent_id,'') IS NULL
+        AND ($2::text='' OR p.name=$2)
+        AND ($3::text='' OR ($3='unassigned' AND c.owner_user_id IS NULL) OR c.owner_user_id::text=$3)
+      GROUP BY m.source_name ORDER BY sum(m.sales_amount) DESC, m.source_name`,
+      [companyId, req.query.program || '', ownerFilter]).then(r => r.rows) : [],
   ]);
   // Search after owner/program restrictions so matching a member shows the whole visible group.
-  const rows = compareMonthly(rowsA, monthB === monthA ? rowsA : rowsB, agentQ, accounts);
+  const rows = compareMonthly(rowsA, monthB === monthA ? rowsA : rowsB, agentQ, accounts, roster);
 
   const [programResult, ownerResult] = await Promise.all([
     q('SELECT name FROM performance_program WHERE company_id=$1 AND is_active ORDER BY name', [companyId]),
