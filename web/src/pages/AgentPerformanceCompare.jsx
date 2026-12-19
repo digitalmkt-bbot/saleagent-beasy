@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, baht } from '../api.js';
 import { useI18n } from '../i18n.jsx';
 import MonthRangeBar from '../components/MonthRangeBar.jsx';
+import { salesOwnerGroups } from '../salesOwnerGroups.js';
 
 const money = n => '฿' + Math.round(+n || 0).toLocaleString('th-TH');
 const pct = n => n == null ? 'New' : `${n > 0 ? '+' : ''}${(+n).toFixed(1)}%`;
@@ -39,6 +40,16 @@ export default function AgentPerformanceCompare() {
   const [expanded, setExpanded] = useState(false);
   const [byMember, setByMember] = useState(false);
   const [openMember, setOpenMember] = useState('');
+  const [byOwner, setByOwner] = useState(true);
+  const [openOwners, setOpenOwners] = useState(new Set());
+  function toggleOwner(key) {
+    setOpenOwners(previous => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
   const [sort, setSort] = useState('');           // '' | 'diff_desc' | 'diff_asc'
   const [mode, setMode] = useState('monthly');    // 'monthly' | 'range' (เลือกช่วงวันที่ วัน/สัปดาห์)
   const _mon = mondayOf(new Date());
@@ -80,7 +91,10 @@ export default function AgentPerformanceCompare() {
       : (+x.difference || 0) - (+y.difference || 0));  // ลบมาก → ลบน้อย → บวก
     return s;
   }, [rows, sort]);
-  const max = useMemo(() => Math.max(1, ...rows.map(r => Math.max(+r.amount_a || 0, +r.amount_b || 0))), [rows]);
+  const grouped = mode === 'monthly' && byOwner;
+  const groups = useMemo(() => grouped ? salesOwnerGroups(sortedRows, sort) : [], [grouped, sortedRows, sort]);
+  const allOpen = groups.length > 0 && groups.every(g => openOwners.has(g.ownerKey));
+  const max = Math.max(1, ...(grouped ? groups : rows).map(r => Math.max(+r.amount_a || 0, +r.amount_b || 0)));
   const summary = data?.summary || {};
   const labelA = mode === 'range' ? (data?.labelA || `${aFrom}~${aTo}`) : (monthA || '-');
   const labelB = mode === 'range' ? (data?.labelB || `${bFrom}~${bTo}`) : (monthB || '-');
@@ -100,7 +114,8 @@ export default function AgentPerformanceCompare() {
   function exportTable() {
     const head = ['Agent', 'Agent ID', L('เซลส์ผู้รับผิดชอบ', 'Sales owner'), L('โปรแกรม', 'Program'), labelA, labelB, L('เปลี่ยนแปลง', 'Change'), '%'];
     // Export either the group total or its program rows, never both.
-    const body = sortedRows.flatMap(r => {
+    const exportRows = grouped ? groups.flatMap(g => g.entries) : sortedRows;
+    const body = exportRows.flatMap(r => {
       if (!expanded || !r.children) return [r];
       if (!byMember) return r.children;
       const members = memberRows(r).filter(m => !m.expandedMember);
@@ -137,6 +152,8 @@ export default function AgentPerformanceCompare() {
     const details = byMember ? memberRows(row) : row.children;
     return [row, { groupControls: true }, ...details.map(r => ({ ...r, detail: true }))];
   }
+  const tableRows = grouped ? groups.flatMap(g => openOwners.has(g.ownerKey)
+    ? [g, ...g.entries.flatMap(visibleRows)] : [g]) : sortedRows.flatMap(visibleRows);
 
   return (
     <div className="card" style={{ marginTop: 14 }}>
@@ -233,6 +250,16 @@ export default function AgentPerformanceCompare() {
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
+          {mode === 'monthly' && <>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontWeight: 600 }}>
+              <input type="checkbox" checked={byOwner} onChange={e => setByOwner(e.target.checked)} style={{ accentColor: 'var(--brand)' }} />
+              {L('จัดกลุ่มตามเซลส์ผู้รับผิดชอบ', 'Group by sales owner')}
+            </label>
+            {grouped && groups.length > 0 && <button type="button" style={{ ...control, cursor: 'pointer' }}
+              onClick={() => setOpenOwners(new Set(allOpen ? [] : groups.map(g => g.ownerKey)))}>
+              {allOpen ? L('ยุบทุกกลุ่ม', 'Collapse all owners') : L('ขยายทุกกลุ่ม', 'Expand all owners')}
+            </button>}
+          </>}
           <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
             <button type="button" className="btn" onClick={exportCsv} disabled={!sortedRows.length} style={{ opacity: sortedRows.length ? 1 : .5 }}>{L('ส่งออก CSV', 'Export CSV')}</button>
             <button type="button" className="btn" onClick={exportXls} disabled={!sortedRows.length} style={{ opacity: sortedRows.length ? 1 : .5 }}>{L('ส่งออก Excel', 'Export Excel')}</button>
@@ -241,8 +268,8 @@ export default function AgentPerformanceCompare() {
 
         <div style={{ overflow: 'auto', maxHeight: 560 }}>
           <table>
-            <thead><tr><th>{t('Agent')}</th><th>{t('เซลส์ผู้รับผิดชอบ')}</th><th>{t('โปรแกรม')}</th><th style={{ textAlign: 'right' }}>{labelA}</th><th style={{ textAlign: 'right' }}>{labelB}</th><th style={{ textAlign: 'right', cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }} onClick={() => setSort(x => x === 'diff_desc' ? 'diff_asc' : 'diff_desc')} title={L('คลิกเพื่อเรียงตามการเปลี่ยนแปลง', 'Click to sort by change')}>{t('เปลี่ยนแปลง')} <span style={{ fontSize: 10, color: (sort === 'diff_desc' || sort === 'diff_asc') ? '#FF4B26' : 'var(--muted)' }}>{sort === 'diff_asc' ? '▲' : sort === 'diff_desc' ? '▼' : '↕'}</span></th></tr></thead>
-            <tbody>{sortedRows.length ? sortedRows.flatMap(visibleRows).map((r, i) => {
+            <thead><tr><th>{grouped ? t('เซลส์ผู้รับผิดชอบ') : t('Agent')}</th><th>{grouped ? L('จำนวน Agent', 'Agents') : t('เซลส์ผู้รับผิดชอบ')}</th><th>{t('โปรแกรม')}</th><th style={{ textAlign: 'right' }}>{labelA}</th><th style={{ textAlign: 'right' }}>{labelB}</th><th style={{ textAlign: 'right', cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }} onClick={() => setSort(x => x === 'diff_desc' ? 'diff_asc' : 'diff_desc')} title={L('คลิกเพื่อเรียงตามการเปลี่ยนแปลง', 'Click to sort by change')}>{t('เปลี่ยนแปลง')} <span style={{ fontSize: 10, color: (sort === 'diff_desc' || sort === 'diff_asc') ? '#FF4B26' : 'var(--muted)' }}>{sort === 'diff_asc' ? '▲' : sort === 'diff_desc' ? '▼' : '↕'}</span></th></tr></thead>
+            <tbody>{tableRows.length ? tableRows.map((r, i) => {
               if (r.groupControls) return <tr key="love-controls"><td colSpan={6}>
                 <div style={{ display: 'flex', gap: 6 }}>
                   {[L('แยกตามโปรแกรม', 'By program'), L('แยกตามรายชื่อ', 'By team member')].map((label, index) =>
@@ -255,10 +282,25 @@ export default function AgentPerformanceCompare() {
                       'Names and trips are from historical Excel reports. Rate provides a B2C total only. A dash means individual sales are unavailable.')}
                   </div>}
               </td></tr>;
-              const isOpen = r.detail ? openMember === r.agent_key : expanded;
+              const isOpen = r.ownerKey ? openOwners.has(r.ownerKey) : r.detail ? openMember === r.agent_key : expanded;
               const a = +r.amount_a || 0, b = +r.amount_b || 0, positive = +r.difference >= 0;
-              return <tr key={`${r.agent_key}-${r.program}-${i}`} style={r.detail ? { background: 'rgba(255,75,38,.045)' } : undefined}>
-                <td>{r.children ? <button type="button" aria-expanded={isOpen}
+              return <tr key={r.ownerKey || `${r.agent_key}-${r.program}-${i}`} style={r.ownerKey
+                ? { background: isOpen ? 'var(--brand-tint)' : 'var(--glass)', fontWeight: 700 }
+                : r.detail ? { background: 'rgba(255,75,38,.045)' } : undefined}>
+                {r.ownerKey ? <>
+                  <td><button type="button" aria-expanded={isOpen} onClick={() => toggleOwner(r.ownerKey)}
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left', cursor: 'pointer',
+                      color: 'inherit', background: 'none', border: 0, font: 'inherit', padding: '8px 0' }}>
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+                      style={{ flexShrink: 0, transform: isOpen ? 'rotate(90deg)' : 'none' }}>
+                      <path d="M6 3l5 5-5 5" stroke="var(--brand)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    {r.owner_name}
+                  </button></td>
+                  <td>{r.agentCount.toLocaleString()}</td>
+                  <td>{r.programCount} {L('โปรแกรม', 'programs')}</td>
+                </> : <>
+                <td colSpan={grouped ? 2 : 1} style={grouped ? { paddingInlineStart: r.detail ? 48 : 32 } : undefined}>{r.children ? <button type="button" aria-expanded={isOpen}
                   onClick={() => r.detail ? setOpenMember(isOpen ? '' : r.agent_key) : setExpanded(x => !x)}
                   style={{ ...control, whiteSpace: 'nowrap', cursor: 'pointer', padding: '8px 6px' }}>
                   <span aria-hidden="true" style={{ color: '#FF4B26' }}>{isOpen ? '▾' : '▸'}</span> {r.agent_name}
@@ -271,9 +313,10 @@ export default function AgentPerformanceCompare() {
                 </span> : <>
                   <b>{r.agent_name}</b>{r.rate_agent_id && <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>{r.rate_agent_id}</div>}
                 </>}</td>
-                <td style={{ fontSize: 12 }}>{r.detail && !r.children ? '' : r.owner_name}</td>
+                {!grouped && <td style={{ fontSize: 12 }}>{r.detail && !r.children ? '' : r.owner_name}</td>}
                 <td>{r.children ? `${r.children.length} ${r.unavailableA && r.unavailableB
                   ? L('โปรแกรมย้อนหลัง', 'historical programs') : L('โปรแกรม', 'programs')}` : r.detail ? '' : r.program}</td>
+                </>}
                 {[a,b].map((amount,index) => <td key={index} style={{ textAlign: 'right', minWidth: 125 }}>
                   {(index ? r.unavailableB : r.unavailableA) ? '—' : <>
                     <div>{baht(amount)}</div>
