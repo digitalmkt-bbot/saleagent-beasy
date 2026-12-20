@@ -39,7 +39,7 @@ async function liveMonths(fromMonth) {
 // Live sales per agent × program over fromMonth..toMonth (inclusive), in the row shape of the
 // import queries in report7m.js. The revenue split is computed over every trip of a booking before
 // the month filter, so a booking whose trips fall in two months is shared between them, not doubled.
-async function liveRows(companyId, fromMonth, toMonth = fromMonth) {
+async function liveRows(companyId, fromMonth, toMonth = fromMonth, { includeAnonymous = false } = {}) {
   const [rows, customers, programs] = await Promise.all([
     tripSales(`${fromMonth}-01`, monthEnd(toMonth)),
     // Same matching order as import-agency-performance.js: rate_agent_id (= sb_agents.id), then ref_code (= code).
@@ -55,15 +55,15 @@ async function liveRows(companyId, fromMonth, toMonth = fromMonth) {
   const out = new Map();
   for (const { agent_id: id, agent_code: code, agent_name: name, route_name, allocated_revenue } of rows) {
     const rule = programRule(route_name);
-    if (!rule || !id) continue;
+    if (!rule || (!id && !includeAnonymous)) continue;
     const program = programName.get(rule[1]) || rule[2];
     const c = byExternal.get(id) || (code ? byExternal.get(code) : null);
     // Key matches report7m's import key (customer id first, then rate agent id) so months line up.
-    const agentKey = c ? String(c.id) : id;
+    const agentKey = c ? String(c.id) : id || `anonymous:${code || name || 'unknown'}`;
     const k = `${agentKey}|${program}`;
     if (!out.has(k)) out.set(k, {
       agent_key: agentKey, customer_id: c?.id || null, rate_agent_id: id, agent_code: code || '',
-      agent_name: c?.name || name || id, source_name: name || id, owner_id: c?.owner_user_id || null,
+      agent_name: c?.name || name || id || code || '—', source_name: name || id, owner_id: c?.owner_user_id || null,
       owner_name: c?.display_name || 'Unassigned', program, amount: 0,
     });
     out.get(k).amount += allocated_revenue;

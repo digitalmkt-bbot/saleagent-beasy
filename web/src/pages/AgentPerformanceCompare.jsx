@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, baht } from '../api.js';
 import { useI18n } from '../i18n.jsx';
 import MonthRangeBar from '../components/MonthRangeBar.jsx';
-import { memberEntries, monthlyDisplay } from '../salesOwnerGroups.js';
+import { monthlyDisplay } from '../salesOwnerGroups.js';
 
 const money = n => '฿' + Math.round(+n || 0).toLocaleString('th-TH');
 const pct = n => n == null ? 'New' : `${n > 0 ? '+' : ''}${(+n).toFixed(1)}%`;
@@ -37,13 +37,14 @@ export default function AgentPerformanceCompare() {
   const [owner, setOwner] = useState('');
   const [agentInput, setAgentInput] = useState('');
   const [agent, setAgent] = useState('');
-  const [expanded, setExpanded] = useState(false);
-  const [byMember, setByMember] = useState(false);
-  const [openMember, setOpenMember] = useState('');
-  const [view, setView] = useState('owner');
-  const [split, setSplit] = useState(false);
+  const [view, setView] = useState('B2B');
+  const views = [
+    ['B2B', L('แยกตามเอเจนต์ / B2B', 'By agent / B2B')],
+    ['B2C', L('แยกตาม B2C', 'By B2C')],
+    ['OTA', L('แยกตาม OTA', 'By OTA')],
+    ['unassigned', L('ไม่ระบุเซลส์', 'No sales owner')],
+  ];
   const [openAgents, setOpenAgents] = useState(new Set());
-  const [openOwners, setOpenOwners] = useState(new Set());
   function toggle(setOpen, key) {
     setOpen(previous => {
       const next = new Set(previous);
@@ -93,41 +94,23 @@ export default function AgentPerformanceCompare() {
       : (+x.difference || 0) - (+y.difference || 0));  // ลบมาก → ลบน้อย → บวก
     return s;
   }, [rows, sort]);
-  const grouped = mode === 'monthly' && view !== 'agent';
-  const channels = grouped && view === 'channel';
   const summary = data?.summary || {};
   const labelA = mode === 'range' ? (data?.labelA || `${aFrom}~${aTo}`) : (monthA || '-');
   const labelB = mode === 'range' ? (data?.labelB || `${bFrom}~${bTo}`) : (monthB || '-');
   const liveA = data?.sources?.[monthA] === 'live';
   const liveB = data?.sources?.[monthB] === 'live';
   const display = useMemo(() => mode === 'monthly' && !data?.weekly
-    ? monthlyDisplay(sortedRows, view, split, sort, liveA, liveB) : sortedRows,
-    [mode, data, sortedRows, view, split, sort, liveA, liveB]);
-  const groups = grouped ? display.filter(g => g.entries) : [];
-  const allOpen = groups.length > 0 && groups.every(g => openOwners.has(g.ownerKey));
+    ? monthlyDisplay(sortedRows, view, sort) : sortedRows,
+    [mode, data, sortedRows, view, sort]);
   const max = Math.max(1, ...display.map(r => Math.max(+r.amount_a || 0, +r.amount_b || 0)));
-  function memberRows(group) {
-    const members = memberEntries(group, liveA, liveB);
-    return members.flatMap(m => {
-      const trips = openMember === m.agent_key ? m.children : [];
-      return [{ ...m, expandedMember: trips.length > 0 }, ...trips];
-    });
-  }
+  const ownerLabel = name => mode === 'monthly' && name === 'Unassigned'
+    ? L('ไม่ระบุเซลส์', 'No sales owner') : name;
 
   // ---- Export (CSV / Excel) จากแถวที่กรอง+เรียงแล้ว ----
   function exportTable() {
     const head = ['Agent', 'Agent ID', L('เซลส์ผู้รับผิดชอบ', 'Sales owner'), L('โปรแกรม', 'Program'), labelA, labelB, L('เปลี่ยนแปลง', 'Change'), '%'];
-    // Export either the group total or its program rows, never both.
-    if (channels) head.unshift(L('กลุ่ม', 'Group'));
-    const exportRows = grouped ? groups.flatMap(g => channels
-      ? g.entries.map(r => ({ ...r, channel: groupName(g) })) : g.entries) : display;
-    const body = exportRows.flatMap(r => {
-      if (!expanded || !r.members) return [r];
-      if (!byMember) return r.children;
-      const members = memberRows(r).filter(m => !m.expandedMember);
-      return members;
-    }).map(r =>
-      [...(channels ? [r.channel] : []), r.agent_name || '', r.rate_agent_id || '', ownerLabel(r.owner_name) || '', r.program || '',
+    const body = display.flatMap(r => r.children?.length ? r.children : [r]).map(r =>
+      [r.agent_name || '', r.rate_agent_id || '', ownerLabel(r.owner_name) || '', r.program || '',
         r.unavailableA ? '' : +r.amount_a || 0, r.unavailableB ? '' : +r.amount_b || 0,
         r.unavailableA || r.unavailableB ? '' : +r.difference || 0,
         r.unavailableA || r.unavailableB || r.change_pct == null ? '' : +r.change_pct]);
@@ -153,25 +136,8 @@ export default function AgentPerformanceCompare() {
   const control = { background: 'var(--glass)', border: '1px solid var(--glass-border)', borderRadius: 10, padding: '8px 10px', color: 'var(--ink)', fontSize: 12.5, fontWeight: 600 };
   const months = data?.months || [];
   const apply = (a, b) => { setMonthA(a); setMonthB(b); };
-  function visibleRows(row, parent = '') {
-    if (!row.children) return [row];
-    if (!row.members) {
-      const key = `${parent}:${row.agent_key}`;
-      return [{ ...row, expandKey: key }, ...(openAgents.has(key)
-        ? row.children.map(child => ({ ...child, detail: true })) : [])];
-    }
-    if (!expanded) return [row];
-    const details = byMember ? memberRows(row) : row.children;
-    return [row, { groupControls: true }, ...details.map(r => ({ ...r, detail: true }))];
-  }
-  const tableRows = grouped ? groups.flatMap(g => openOwners.has(g.ownerKey)
-    ? [g, ...g.entries.flatMap(row => visibleRows(row, g.ownerKey))] : [g]) : display.flatMap(row => visibleRows(row));
-  const sourceNote = L('รายชื่อและโปรแกรมจาก Excel ย้อนหลัง · — หมายถึงไม่มียอดรายบุคคล ยอดบัญชี Love Andaman (a_b2c) แสดงแยกต่างหาก',
-    'Historical names and trips come from Excel. A dash means individual sales are unavailable. The shared Love Andaman account (a_b2c) is shown separately.');
-  const ownerLabel = name => mode === 'monthly' && name === 'Unassigned'
-    ? L('OTA/ช่องทางที่อื่น ๆ', 'OTA/Other channels') : name;
-  const groupName = g => channels && g.owner_name === 'shared' ? L('บัญชีรวม · ไม่ระบุผู้ขาย', 'Shared account · seller unknown')
-    : channels && g.owner_name === 'Unclassified' ? L('ยังไม่จัดกลุ่ม', 'Unclassified') : ownerLabel(g.owner_name);
+  const tableRows = display.flatMap(row => row.children && openAgents.has(row.agent_key)
+    ? [row, ...row.children.map(child => ({ ...child, detail: true }))] : [row]);
 
   return (
     <div className="card" style={{ marginTop: 14 }}>
@@ -243,7 +209,10 @@ export default function AgentPerformanceCompare() {
           </select>
         </label>
         <label style={{ fontSize: 11, color: 'var(--muted)' }}>{t('เซลส์ผู้รับผิดชอบ')}<br />
-          <select value={owner} onChange={e => setOwner(e.target.value)} style={{ ...control, maxWidth: 240 }}>
+          <select value={owner} onChange={e => {
+            setOwner(e.target.value);
+            setView(e.target.value === 'unassigned' ? 'unassigned' : 'B2B');
+          }} style={{ ...control, maxWidth: 240 }}>
             <option value="">{t('ทุกเซลส์')}</option>
             {(data?.owners || []).map(o => <option key={o.id} value={o.id}>{o.display_name}{o.assigned_agents != null ? ` (${o.assigned_agents})` : ''}</option>)}
             <option value="unassigned">{ownerLabel('Unassigned')}</option>
@@ -270,67 +239,34 @@ export default function AgentPerformanceCompare() {
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
           {mode === 'monthly' && <>
             <div className="ap-switch" role="group" aria-label={L('รูปแบบการแสดงผล', 'Display mode')}>
-              {[['owner',L('แยกตาม Sales Agent','By sales owner')],['agent',L('ราย Agent','By agent')],['channel',L('แยกตาม B2C / B2B','By B2C / B2B')]].map(([key,label]) =>
+              {views.map(([key,label]) =>
                 <button key={key} type="button" aria-pressed={view === key} onClick={() => {
                   if (view === key) return;
                   setView(key);
-                  setOpenOwners(new Set(key === 'channel' ? ['channel:Love Andaman B2C'] : []));
+                  if (owner === 'unassigned' && key !== owner) setOwner('');
                   setOpenAgents(new Set());
                 }}>{label}</button>)}
             </div>
-            <div className="ap-switch" role="group" aria-label={L('รูปแบบโปรแกรม', 'Program display')}>
-              <button type="button" aria-pressed={!split} onClick={() => setSplit(false)}>{L('รวมทุกโปรแกรม','Combined programs')}</button>
-              <button type="button" aria-pressed={split} onClick={() => setSplit(true)}>{L('แยกตามโปรแกรม','Separate programs')}</button>
-            </div>
-            {grouped && groups.length > 0 && <button type="button" style={{ ...control, cursor: 'pointer' }}
-              onClick={() => setOpenOwners(new Set(allOpen ? [] : groups.map(g => g.ownerKey)))}>
-              {allOpen ? L('ยุบทุกกลุ่ม', 'Collapse all groups') : L('ขยายทุกกลุ่ม', 'Expand all groups')}
-            </button>}
           </>}
           <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-            <button type="button" className="btn" onClick={exportCsv} disabled={!sortedRows.length} style={{ opacity: sortedRows.length ? 1 : .5 }}>{L('ส่งออก CSV', 'Export CSV')}</button>
-            <button type="button" className="btn" onClick={exportXls} disabled={!sortedRows.length} style={{ opacity: sortedRows.length ? 1 : .5 }}>{L('ส่งออก Excel', 'Export Excel')}</button>
+            <button type="button" className="btn" onClick={exportCsv} disabled={!display.length}>{L('ส่งออก CSV', 'Export CSV')}</button>
+            <button type="button" className="btn" onClick={exportXls} disabled={!display.length}>{L('ส่งออก Excel', 'Export Excel')}</button>
           </span>
         </div>
 
-        {channels && (liveA || liveB) && groups.some(g => g.b2c) &&
-          <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 8 }}>{sourceNote}</div>}
-        <div key={`${mode}-${view}-${split}`} style={{ overflow: 'auto', maxHeight: 560 }}>
+        {mode === 'monthly' && view === 'B2C' && (liveA || liveB) &&
+          <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 8 }}>
+            {L('— หมายถึงไม่มียอดรายบุคคล · ยอดบัญชีรวมอยู่ใน “ไม่ระบุเซลส์”', 'A dash means individual sales are unavailable. Shared sales appear under No sales owner.')}
+          </div>}
+        <div key={`${mode}-${view}`} style={{ overflow: 'auto', maxHeight: 560 }}>
           <table>
-            <thead><tr><th>{channels ? L('กลุ่ม / Agent','Group / Agent') : grouped ? t('เซลส์ผู้รับผิดชอบ') : t('Agent')}</th><th>{channels ? L('จำนวนรายชื่อ','Names') : grouped ? L('จำนวน Agent', 'Agents') : t('เซลส์ผู้รับผิดชอบ')}</th><th>{t('โปรแกรม')}</th><th style={{ textAlign: 'right' }}>{labelA}</th><th style={{ textAlign: 'right' }}>{labelB}</th><th style={{ textAlign: 'right', cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }} onClick={() => setSort(x => x === 'diff_desc' ? 'diff_asc' : 'diff_desc')} title={L('คลิกเพื่อเรียงตามการเปลี่ยนแปลง', 'Click to sort by change')}>{t('เปลี่ยนแปลง')} <span style={{ fontSize: 10, color: (sort === 'diff_desc' || sort === 'diff_asc') ? '#FF4B26' : 'var(--muted)' }}>{sort === 'diff_asc' ? '▲' : sort === 'diff_desc' ? '▼' : '↕'}</span></th></tr></thead>
+            <thead><tr><th>{t('Agent')}</th><th>{t('เซลส์ผู้รับผิดชอบ')}</th><th>{t('โปรแกรม')}</th><th style={{ textAlign: 'right' }}>{labelA}</th><th style={{ textAlign: 'right' }}>{labelB}</th><th style={{ textAlign: 'right', cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }} onClick={() => setSort(x => x === 'diff_desc' ? 'diff_asc' : 'diff_desc')} title={L('คลิกเพื่อเรียงตามการเปลี่ยนแปลง', 'Click to sort by change')}>{t('เปลี่ยนแปลง')} <span style={{ fontSize: 10, color: (sort === 'diff_desc' || sort === 'diff_asc') ? '#FF4B26' : 'var(--muted)' }}>{sort === 'diff_asc' ? '▲' : sort === 'diff_desc' ? '▼' : '↕'}</span></th></tr></thead>
             <tbody>{tableRows.length ? tableRows.map((r, i) => {
-              if (r.groupControls) return <tr key="love-controls"><td colSpan={6}>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  {[L('โปรแกรม B2C', 'B2C programs'), L('แยกตามรายชื่อ', 'By team member')].map((label, index) =>
-                    <button type="button" key={label} aria-pressed={byMember === !!index} onClick={() => setByMember(!!index)}
-                      style={{ ...control, cursor: 'pointer', ...(byMember === !!index ? { background: '#FF4B26', color: '#fff' } : {}) }}>{label}</button>)}
-                </div>
-                {byMember && (liveA || liveB) &&
-                  <div style={{ marginTop: 8, maxWidth: 'min(75vw, 680px)', whiteSpace: 'normal', fontSize: 12, color: 'var(--muted)' }}>
-                    {sourceNote}
-                  </div>}
-              </td></tr>;
-              const isOpen = r.ownerKey ? openOwners.has(r.ownerKey) : r.expandKey ? openAgents.has(r.expandKey)
-                : r.detail ? openMember === r.agent_key : expanded;
+              const isOpen = openAgents.has(r.agent_key);
               const a = +r.amount_a || 0, b = +r.amount_b || 0, positive = +r.difference >= 0;
-              return <tr key={r.ownerKey || `${r.agent_key}-${r.program}-${i}`} style={r.ownerKey
-                ? { background: isOpen ? 'var(--brand-tint)' : 'var(--glass)', fontWeight: 700 }
-                : r.detail ? { background: 'rgba(255,75,38,.045)' } : undefined}>
-                {r.ownerKey ? <>
-                  <td><button type="button" aria-expanded={isOpen} onClick={() => toggle(setOpenOwners, r.ownerKey)}
-                    style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left', cursor: 'pointer',
-                      color: 'inherit', background: 'none', border: 0, font: 'inherit', padding: '8px 0' }}>
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-                      style={{ flexShrink: 0, transform: isOpen ? 'rotate(90deg)' : 'none' }}>
-                      <path d="M6 3l5 5-5 5" stroke="var(--brand)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                    {groupName(r)}
-                  </button></td>
-                  <td>{r.agentCount.toLocaleString()}</td>
-                  <td>{r.programCount} {L('โปรแกรม', 'programs')}</td>
-                </> : <>
-                <td colSpan={grouped ? 2 : 1} style={grouped ? { paddingInlineStart: r.detail ? 48 : 32 } : undefined}>{r.children ? <button type="button" aria-expanded={isOpen}
-                  onClick={() => r.expandKey ? toggle(setOpenAgents, r.expandKey) : r.detail ? setOpenMember(isOpen ? '' : r.agent_key) : setExpanded(x => !x)}
+              return <tr key={`${r.agent_key}-${r.program}-${i}`} style={r.detail ? { background: 'rgba(255,75,38,.045)' } : undefined}>
+                <td>{r.children?.length ? <button type="button" aria-expanded={isOpen}
+                  onClick={() => toggle(setOpenAgents, r.agent_key)}
                   style={{ ...control, whiteSpace: 'normal', textAlign: 'left', cursor: 'pointer', padding: '8px 6px' }}>
                   <span aria-hidden="true" style={{ color: '#FF4B26' }}>{isOpen ? '▾' : '▸'}</span> {r.agent_name}
                 </button> : r.detail ? <span style={{ display: 'flex', alignItems: 'center', gap: 8, paddingInlineStart: 12 }}>
@@ -342,10 +278,9 @@ export default function AgentPerformanceCompare() {
                 </span> : <>
                   <b>{r.agent_name}</b>{r.rate_agent_id && <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>{r.rate_agent_id}</div>}
                 </>}</td>
-                {!grouped && <td style={{ fontSize: 12 }}>{r.detail && !r.children ? '' : ownerLabel(r.owner_name)}</td>}
+                <td style={{ fontSize: 12 }}>{r.detail ? '' : ownerLabel(r.owner_name)}</td>
                 <td>{r.children ? `${r.children.length} ${r.unavailableA && r.unavailableB
                   ? L('โปรแกรมย้อนหลัง', 'historical programs') : L('โปรแกรม', 'programs')}` : r.detail ? '' : r.program}</td>
-                </>}
                 {[a,b].map((amount,index) => <td key={index} style={{ textAlign: 'right', minWidth: 125 }}>
                   {(index ? r.unavailableB : r.unavailableA) ? '—' : <>
                     <div>{baht(amount)}</div>

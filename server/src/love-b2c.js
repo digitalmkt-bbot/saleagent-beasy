@@ -1,118 +1,86 @@
-// Monthly display aliases only. Never infer membership from a "Love" prefix.
-const normalize = s => String(s || '').toLowerCase().replace(/[\s'’]/g, '').replace('paopiao', 'powpiao');
-const team = new Set(`andaman b2c powpiao paopiao ning rung nun may boom nina kwang mind
-  oil&praew tai sun mam iris ying mikhail anastasiya anastasia anastasiia neena jin
-  bogdan zoom film flim noi toey nana music neem harry kwan mild nym`.split(/\s+/).map(s => 'love' + s));
+const normalize = value => String(value || '').toLowerCase().replace(/[\s.'’_-]/g, '')
+  .replace('paopiao', 'powpiao');
+const otaNames = ['GetYourGuide', 'Traveloka', 'Headout', 'Klook', 'Viator', 'Trip.com', 'KKday', 'Love Andaman Website'];
+const ota = new Map(otaNames.map(name => [normalize(name), name]));
+const staffIds = { iris: 's01', mam: 's02', nym: 's03', nana: 's04', mikhail: 's05', misha: 's05' };
+const vouchers = { lovepr: 'Love PR (Voucher)', loveying: 'Love Ying (Voucher)' };
 
-// Look up accounts even when they had no sales in either month. Do not change
-// CRM ownership or use inferred name matches to grant access to sales rows.
-function accountIndex(accounts) {
-  const index = new Map();
+// Classification happens after permission and program filters. A Rate agent ID
+// identifies an account; only the synced sales directory establishes type ownership.
+function compareMonthly(rowsA, rowsB, query, accounts = [], roster = [], rateOwners = [], options = {}) {
+  const byId = new Map(rateOwners.map(r => [r.sales_id, r]));
+  const byName = new Map(rateOwners.filter(r => r.sales_name).map(r => [normalize(r.sales_name).replace(/^love/, ''), r]));
+  const directory = new Map();
   for (const account of accounts) {
-    for (const name of [account.name, account.ref_code]) {
-      const key = normalize(name);
-      if (!team.has(key)) continue;
-      if (!index.has(key)) index.set(key, account);
-      else if (index.get(key)?.id !== account.id) index.set(key, null);
+    for (const key of [account.name, account.ref_code].map(normalize).filter(k => k.startsWith('love'))) {
+      if (!directory.has(key)) directory.set(key, account);
+      else if (directory.get(key)?.id !== account.id) directory.set(key, null);
     }
   }
-  return index;
-}
+  function classify(r) {
+    const labels = [r.source_name, r.agent_name, r.agent_code];
+    const names = labels.map(normalize);
+    const platform = names.map(k => ota.get(k)).find(Boolean);
+    if (platform) return { channel: 'OTA', agent_key: `ota:${normalize(platform)}`, agent_name: platform };
+    const loveName = labels.find(n => normalize(n).startsWith('love'));
+    const love = normalize(loveName).replace(/\(voucher\)$/, '');
+    const staff = love?.slice(4);
+    const owner = staff && (byName.get(staff) || byId.get(staffIds[staff]));
+    if (r.rate_agent_id === 'a_b2c' || ['loveandaman', 'loveb2c'].includes(love)) {
+      return { channel: 'unassigned', agent_key: 'shared:a_b2c', agent_name: 'Love Andaman', owner_id: null, owner_name: 'Unassigned' };
+    }
+    if (love && (!owner || vouchers[love])) {
+      return { channel: 'B2C', agent_key: `member:${love}`,
+        agent_name: vouchers[love] || loveName.trim().replace(/\s+/g, ' ') };
+    }
+    if (owner) {
+      const account = directory.get(love);
+      return { channel: 'B2B', agent_key: String(r.rate_agent_id ? r.agent_key : account?.id ?? r.agent_key),
+        agent_name: r.agent_name.replace(/^love\s*/i, '') || owner.sales_name,
+        rate_agent_id: r.rate_agent_id || account?.rate_agent_id,
+        owner_name: owner.sales_name || r.agent_name.replace(/^love\s*/i, '') };
+    }
+    return { channel: r.owner_id ? 'B2B' : 'unassigned' };
+  }
 
-// Verified historical nicknames mapped to Ops sales_people IDs, never CRM permissions.
-const staffIds = { loveiris: 's01', lovemam: 's02', lovenym: 's03', lovenana: 's04', lovemikhail: 's05' };
-const sharedAliases = new Set(['loveandaman', 'loveb2c']);
-function compareMonthly(rowsA, rowsB, agentQuery, accounts = [], roster = [], rateOwners = []) {
-  const typeOwners = new Set(rateOwners.map(r => r.sales_id));
-  const directory = accountIndex(accounts);
   const merged = new Map();
-  const members = new Map();
-  const owners = new Set();
-  const group = { agent_key: 'group:love-b2c', agent_name: 'Love Andaman B2C', rate_agent_id: null,
-    program: '', amount_a: null, amount_b: null, children: [] };
-  const add = (row, key, amount) => { row[key] = (row[key] ?? 0) + Number(amount); };
-  function put(r, key) {
-    const name = normalize(r.agent_name);
-    const alias = r.imported && !r.rate_agent_id && team.has(name);
-    const account = alias && directory.get(name);
-    if (account) r = { ...r, agent_key: String(account.id), rate_agent_id: account.rate_agent_id,
-      agent_code: account.ref_code };
-    // Ambiguous matches stay separate; only genuinely unmatched staff aliases fall back to B2C.
-    const shared = r.rate_agent_id === 'a_b2c' || (alias && !directory.has(name) && sharedAliases.has(name));
-    const ownsType = alias && typeOwners.has(staffIds[name]);
-    const internal = alias && !shared && !ownsType && !directory.has(name);
-    if (shared) r = { ...r, agent_key: 'shared:a_b2c', agent_name: 'Love Andaman (ไม่ระบุผู้ขาย)' };
-    const agent = internal ? group : r;
-    const k = `${agent.agent_key}|${r.program}`;
-    if (!merged.has(k)) merged.set(k, { agent_key: agent.agent_key, rate_agent_id: agent.rate_agent_id || null,
-      agent_name: agent.agent_name, owner_id: r.owner_id || null, owner_name: r.owner_name || 'Unassigned',
-      channel: shared ? 'shared' : ownsType ? 'B2B' : undefined,
-      program: r.program, amount_a: null, amount_b: null });
-    const row = merged.get(k);
-    add(row, key, r.amount);
-    if (!row.rate_agent_id && r.rate_agent_id) row.rate_agent_id = r.rate_agent_id;
-    if (!row.owner_id && r.owner_id) { row.owner_id = r.owner_id; row.owner_name = r.owner_name; }
-    if (internal) {
-      const id = name;
-      if (!members.has(id)) members.set(id, {
-        agent_key: `member:${id}`, agent_name: r.agent_name, rate_agent_id: r.rate_agent_id,
-        owner_name: r.owner_name, program: '', amount_a: null, amount_b: null, trips: new Map(),
-      });
-      const member = members.get(id);
-      if (!member.trips.has(r.program)) member.trips.set(r.program, {
-        agent_key: member.agent_key, agent_name: member.agent_name, rate_agent_id: r.rate_agent_id,
-        owner_name: r.owner_name, program: r.program, amount_a: null, amount_b: null,
-      });
-      add(member, key, r.amount);
-      add(member.trips.get(r.program), key, r.amount);
-      owners.add(r.owner_name || 'Unassigned');
-      add(group, key, r.amount);
+  const seen = new Set();
+  const term = normalize(query);
+  const matches = value => normalize(value).includes(term);
+  function put(r, field) {
+    const identity = classify(r);
+    if (!field && identity.channel !== 'B2C') return;
+    const { channel, agent_key, agent_name, rate_agent_id, owner_id, owner_name, program } = { ...r, ...identity };
+    if (options.unassigned && channel !== 'unassigned') return;
+    if (![agent_name, r.agent_name, r.agent_code, r.source_name, rate_agent_id, channel === 'B2C' && 'Love Andaman B2C'].some(matches)) return;
+    const key = JSON.stringify([channel, agent_key, program]);
+    if (!merged.has(key)) merged.set(key, {
+      channel, agent_key, agent_name, rate_agent_id, owner_id, owner_name: owner_name || 'Unassigned',
+      program, amount_a: null, amount_b: null, rosterOnly: !field,
+    });
+    const row = merged.get(key);
+    if (field) {
+      row[field] = (row[field] || 0) + Number(r.amount);
+      seen.add(agent_key);
     }
-    if ([r.agent_name, r.agent_code, r.rate_agent_id].some(matches) ||
-        (internal && normalize(r.agent_name).includes(normalize(agentQuery)))) row.match = true;
-  }
-  const matches = value => String(value || '').toLowerCase().includes(agentQuery);
-  const order = (x,y) => y.amount_b - x.amount_b || y.amount_a - x.amount_a ||
-    x.agent_name.localeCompare(y.agent_name) || x.program.localeCompare(y.program);
-  function finish(row) {
-    const a = row.amount_a || 0, difference = (row.amount_b || 0) - a;
-    return { ...row, difference, change_pct: a ? Math.round(difference / a * 1000) / 10 : null };
   }
   rowsA.forEach(r => put(r, 'amount_a'));
   rowsB.forEach(r => put(r, 'amount_b'));
-  const rows = [];
-  const names = new Map();
-  for (const { source_name: name, programs } of roster) {
-    const id = normalize(name);
-    if (!team.has(id) || directory.has(id) || sharedAliases.has(id) || typeOwners.has(staffIds[id])) continue;
-    if (!names.has(id)) names.set(id, { agent_key: `member:${id}`, agent_name: name.trim().replace(/\s+/g, ' '), programs: new Set() });
-    for (const program of programs) names.get(id).programs.add(program);
+  for (const { source_name, programs } of roster) {
+    for (const program of programs) put({ agent_name: source_name, program });
   }
-  group.historical_members = [...names.values()].map(({ programs, ...member }) => ({
-    ...member, children: [...programs].sort().map(program => ({ ...member, program })),
-  }));
-  let groupMatch = [group.agent_name, 'Love B2C'].some(matches)
-    || [...names.keys()].some(id => id.includes(normalize(agentQuery)));
-  for (const { match, ...row } of merged.values()) {
-    if (row.agent_key === group.agent_key) {
-      groupMatch ||= match;
-      group.children.push(finish(row));
-    } else if (match) rows.push(finish(row));
+  if (options.includeOta) {
+    for (const name of otaNames) {
+      const agent_key = `ota:${normalize(name)}`;
+      if (!seen.has(agent_key) && matches(name)) merged.set(agent_key, {
+        channel: 'OTA', agent_key, agent_name: name, program: '', amount_a: 0, amount_b: 0, placeholder: true,
+      });
+    }
   }
-  if (!group.children.length && names.size && [...merged.values()].some(r => r.channel === 'shared')) {
-    group.rosterOnly = true;
-    group.children = [...new Set(group.historical_members.flatMap(m => m.children.map(t => t.program)))]
-      .map(program => ({ agent_name: group.agent_name, agent_key: group.agent_key, program }));
-  }
-  if (groupMatch && group.children.length) {
-    if (group.rosterOnly) group.unavailableA = group.unavailableB = true;
-    group.owner_name = group.rosterOnly ? 'Unassigned' : owners.size === 1 ? [...owners][0] : '—';
-    group.members = [...members.values()].map(({ trips, ...member }) =>
-      finish({ ...member, children: [...trips.values()].map(finish).sort(order) })).sort(order);
-    group.children.sort(order);
-    rows.push(finish(group));
-  }
-  return rows.sort(order);
+  return [...merged.values()].map(row => {
+    const a = row.amount_a || 0, difference = (row.amount_b || 0) - a;
+    return { ...row, difference, change_pct: a ? Math.round(difference / a * 1000) / 10 : null };
+  });
 }
 
 module.exports = { compareMonthly };

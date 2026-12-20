@@ -57,6 +57,7 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
     else if (ownerFilter) { where.push(`c.owner_user_id=$${i++}`); args.push(+ownerFilter); }
     return (await q(`SELECT COALESCE(m.customer_id::text,NULLIF(m.rate_agent_id,''),'name:'||lower(trim(m.source_name))) AS agent_key,
         max(NULLIF(m.rate_agent_id,'')) AS rate_agent_id, max(COALESCE(c.name,m.source_name)) AS agent_name,
+        m.source_name, max(c.ref_code) AS agent_code,
         max(c.owner_user_id) AS owner_id, max(COALESCE(u.display_name,'Unassigned')) AS owner_name,
         p.name AS program, sum(m.sales_amount)::float AS amount, true AS imported
       FROM agent_program_monthly_performance m
@@ -64,10 +65,10 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
       LEFT JOIN customer c ON c.id=m.customer_id
       LEFT JOIN app_user u ON u.id=c.owner_user_id
       WHERE ${where.join(' AND ')}
-      GROUP BY 1,p.name`, args)).rows;
+      GROUP BY 1,p.name,m.source_name`, args)).rows;
   }
   async function liveMonthRows(month) {
-    return (await liveRows(companyId, month)).filter(r =>
+    return (await liveRows(companyId, month, month, { includeAnonymous: true })).filter(r =>
       (!req.query.program || r.program === req.query.program) &&
       (ownerFilter === 'unassigned' ? !r.owner_id : !ownerFilter || String(r.owner_id) === ownerFilter));
   }
@@ -84,19 +85,20 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
       FROM agent_program_monthly_performance m
       JOIN performance_program p ON p.id=m.program_id
       LEFT JOIN customer c ON c.id=m.customer_id AND c.company_id=m.company_id
-      WHERE m.company_id=$1 AND m.source_name ILIKE 'love%' AND NULLIF(m.rate_agent_id,'') IS NULL
+      WHERE m.company_id=$1 AND trim(m.source_name) ILIKE 'love%'
         AND ($2::text='' OR p.name=$2)
         AND ($3::text='' OR ($3='unassigned' AND c.owner_user_id IS NULL) OR c.owner_user_id::text=$3)
       GROUP BY m.source_name ORDER BY sum(m.sales_amount) DESC, m.source_name`,
       [companyId, req.query.program || '', ownerFilter]).then(r => r.rows) : [],
-    q('SELECT sales_id FROM performance_rate_owner WHERE company_id=$1', [companyId]).then(r => r.rows),
+    q('SELECT sales_id,sales_name FROM performance_rate_owner WHERE company_id=$1', [companyId]).then(r => r.rows),
   ]);
-  // Search after owner/program restrictions so matching a member shows the whole visible group.
-  const rows = compareMonthly(rowsA, monthB === monthA ? rowsA : rowsB, agentQ, accounts, roster, rateOwners);
-  for (const group of rows.filter(r => r.members)) {
-    for (const row of [group, ...group.children]) {
-      row.unavailableA = isLiveMonth(monthA);
-      row.unavailableB = isLiveMonth(monthB);
+  const rows = compareMonthly(rowsA, monthB === monthA ? rowsA : rowsB, agentQ, accounts, roster, rateOwners, {
+    includeOta: !ownerFilter, unassigned: ownerFilter === 'unassigned',
+  });
+  for (const row of rows) {
+    if (row.channel === 'B2C') {
+      row.unavailableA = isLiveMonth(monthA) && row.amount_a == null;
+      row.unavailableB = isLiveMonth(monthB) && row.amount_b == null;
     }
   }
 
@@ -117,7 +119,7 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
     sources: { [monthA]: isLiveMonth(monthA) ? 'live' : 'import', [monthB]: isLiveMonth(monthB) ? 'live' : 'import' },
     rows, summary: { amountA, amountB, difference: amountB - amountA,
       changePct: amountA ? Math.round((amountB - amountA) / amountA * 1000) / 10 : null,
-      agents: new Set(rows.filter(x => !x.rosterOnly).map(x => x.agent_key)).size },
+      agents: new Set(rows.filter(x => !x.rosterOnly && !x.placeholder).map(x => x.agent_key)).size },
   });
 }));
 
