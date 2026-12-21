@@ -2,14 +2,20 @@ const normalize = value => String(value || '').toLowerCase().replace(/[\s.'’_-
   .replace('paopiao', 'powpiao');
 const otaNames = ['GetYourGuide', 'Traveloka', 'Headout', 'Klook', 'Viator', 'Trip.com', 'KKday', 'Love Andaman Website'];
 const ota = new Map(otaNames.map(name => [normalize(name), name]));
-const staffIds = { iris: 's01', mam: 's02', nym: 's03', nana: 's04', mikhail: 's05', misha: 's05' };
 const vouchers = { lovepr: 'Love PR (Voucher)', loveying: 'Love Ying (Voucher)' };
 
-// Classification happens after permission and program filters. A Rate agent ID
-// identifies an account; only the synced sales directory establishes type ownership.
-function compareMonthly(rowsA, rowsB, query, accounts = [], roster = [], rateOwners = [], options = {}) {
-  const byId = new Map(rateOwners.map(r => [r.sales_id, r]));
-  const byName = new Map(rateOwners.filter(r => r.sales_name).map(r => [normalize(r.sales_name).replace(/^love/, ''), r]));
+// CRM sales names use "nickname - full name". Rate accounts only link periods.
+function compareMonthly(rowsA, rowsB, query, accounts = [], roster = [], salesUsers = [], options = {}) {
+  const byName = new Map();
+  for (const { display_name } of salesUsers) {
+    const [nickname, fullName] = display_name.trim().split(/\s+-\s+/);
+    for (const name of [nickname, fullName?.split(/\s+/)[0]].filter(Boolean)) {
+      byName.set(normalize(name).replace(/^love/, ''), display_name);
+    }
+  }
+  // Check explicit statuses before merging spelling variants for display.
+  const aliasKey = name => name.trim().toLowerCase().replace(/\(voucher\)$/, '').trim();
+  const statuses = new Map((options.aliases || []).map(a => [aliasKey(a.source_name), a.match_status]));
   const directory = new Map();
   for (const account of accounts) {
     for (const key of [account.name, account.ref_code].map(normalize).filter(k => k.startsWith('love'))) {
@@ -25,20 +31,20 @@ function compareMonthly(rowsA, rowsB, query, accounts = [], roster = [], rateOwn
     const loveName = labels.find(n => normalize(n).startsWith('love'));
     const love = normalize(loveName).replace(/\(voucher\)$/, '');
     const staff = love?.slice(4);
-    const owner = staff && (byName.get(staff) || byId.get(staffIds[staff]));
+    const owner = staff && byName.get(staff);
     if (r.rate_agent_id === 'a_b2c' || ['loveandaman', 'loveb2c'].includes(love)) {
       return { channel: 'unassigned', agent_key: 'shared:a_b2c', agent_name: 'Love Andaman', owner_id: null, owner_name: 'Unassigned' };
     }
-    if (love && (!owner || vouchers[love])) {
+    if (love && statuses.get(aliasKey(loveName)) === 'internal' && (!owner || vouchers[love])) {
       return { channel: 'B2C', agent_key: `member:${love}`,
         agent_name: vouchers[love] || loveName.trim().replace(/\s+/g, ' ') };
     }
     if (owner) {
       const account = directory.get(love);
       return { channel: 'B2B', agent_key: String(r.rate_agent_id ? r.agent_key : account?.id ?? r.agent_key),
-        agent_name: r.agent_name.replace(/^love\s*/i, '') || owner.sales_name,
+        agent_name: r.agent_name.replace(/^love\s*/i, '') || owner,
         rate_agent_id: r.rate_agent_id || account?.rate_agent_id,
-        owner_name: owner.sales_name || r.agent_name.replace(/^love\s*/i, '') };
+        owner_name: owner };
     }
     return { channel: r.owner_id ? 'B2B' : 'unassigned' };
   }

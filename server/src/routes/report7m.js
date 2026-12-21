@@ -75,7 +75,7 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
   const monthRows = m => !m ? [] : isLiveMonth(m) ? liveMonthRows(m) : importedRows(m);
 
   const liveOnly = isLiveMonth(monthA) && isLiveMonth(monthB);
-  const [rowsA, rowsB, accounts, roster, rateOwners] = await Promise.all([
+  const [rowsA, rowsB, accounts, roster, salesUsers, aliases] = await Promise.all([
     monthRows(monthA), monthB === monthA ? [] : monthRows(monthB),
     q(`SELECT id, name, ref_code, rate_agent_id FROM customer
          WHERE company_id=$1 AND NULLIF(trim(rate_agent_id),'') IS NOT NULL
@@ -90,9 +90,12 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
         AND ($3::text='' OR ($3='unassigned' AND c.owner_user_id IS NULL) OR c.owner_user_id::text=$3)
       GROUP BY m.source_name ORDER BY sum(m.sales_amount) DESC, m.source_name`,
       [companyId, req.query.program || '', ownerFilter]).then(r => r.rows) : [],
-    q('SELECT sales_id,sales_name FROM performance_rate_owner WHERE company_id=$1', [companyId]).then(r => r.rows),
+    q(`SELECT display_name FROM app_user WHERE company_id=$1 AND role='sales' AND is_active`, [companyId]).then(r => r.rows),
+    q(`SELECT source_name, match_status FROM agent_name_alias
+       WHERE company_id=$1 AND trim(source_name) ILIKE 'love%'`, [companyId]).then(r => r.rows),
   ]);
-  const rows = compareMonthly(rowsA, monthB === monthA ? rowsA : rowsB, agentQ, accounts, roster, rateOwners, {
+  const rows = compareMonthly(rowsA, monthB === monthA ? rowsA : rowsB, agentQ, accounts, roster, salesUsers, {
+    aliases,
     includeOta: !ownerFilter, unassigned: ownerFilter === 'unassigned',
   });
   for (const row of rows) {

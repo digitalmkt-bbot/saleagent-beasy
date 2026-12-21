@@ -5,8 +5,10 @@ const { compareMonthly } = require('../src/love-b2c');
 const sale = (agent_name, amount = 10, extra = {}) => ({
   agent_key: agent_name, agent_name, program: 'Surin', amount, ...extra,
 });
-const owners = [{ sales_id: 's04', sales_name: 'Nana' }, { sales_id: 's05', sales_name: 'Mikhail' },
-  { sales_id: 's20', sales_name: 'Jane' }];
+const owners = ['NA NA - Example Person', 'MISHA - Mikhail Example', 'Jane'].map(display_name => ({ display_name }));
+const aliases = ['Love Nana', 'Love New', 'Love PR', 'Love Ying', 'Love Powpiao', 'Love  Paopiao', 'Love Kwang']
+  .map(source_name => ({ source_name, match_status: 'internal' }));
+aliases.push({ source_name: 'Love Khaolak Holiday', match_status: 'unmatched' });
 const sales = [
   sale('Agency', 100, { owner_id: 1, owner_name: 'Jane' }), sale('Love Misha'), sale('LOVE NA NA'), sale('Love Jane'),
   sale('Love New', 50, { rate_agent_id: 'new' }), sale('Love PR'), sale('Love Ying'),
@@ -14,8 +16,8 @@ const sales = [
   sale('Love Andaman', 400, { rate_agent_id: 'a_b2c' }), sale('Unknown', 25, { rate_agent_id: 'id' }),
 ];
 
-test('each booking contributes once, with type owners, vouchers, shared and OTA exceptions', () => {
-  const rows = compareMonthly(sales, sales, '', [], [], owners);
+test('each booking contributes once, with CRM sales users, vouchers, shared and OTA exceptions', () => {
+  const rows = compareMonthly(sales, sales, '', [], [], owners, { aliases });
   const names = channel => rows.filter(r => r.channel === channel).map(r => r.agent_name);
   assert.deepEqual(names('B2B'), ['Agency', 'Misha', 'NA NA', 'Jane']);
   assert.deepEqual(names('B2C'), ['Love New', 'Love PR (Voucher)', 'Love Ying (Voucher)']);
@@ -32,21 +34,29 @@ test('OTA aliases merge across periods, empty platforms respect searches and own
   assert.deepEqual([rows[0].amount_a, rows[0].amount_b], [20, 40]);
   assert.equal(rows.filter(r => r.placeholder).length, 7);
   assert.deepEqual(compareMonthly([], [], 'kk day', [], [], [], { includeOta: true }).map(r => r.agent_name), ['KKday']);
-  assert.deepEqual(compareMonthly(sales, [], '', [], [], owners, { unassigned: true }).map(r => r.agent_name),
+  assert.deepEqual(compareMonthly(sales, [], '', [], [], owners, { aliases, unassigned: true }).map(r => r.agent_name),
     ['Love Andaman', 'Unknown']);
 });
 
-test('historical roster adds no revenue, excludes rate owners and merges spelling variants', () => {
-  const roster = ['Love Powpiao', 'Love  Paopiao', 'Love Ying', 'Love Nana', 'Love Andaman Website', 'Love Andaman']
+test('historical roster adds no revenue, excludes sales users and unmatched names and merges spelling variants', () => {
+  const roster = ['Love Powpiao', 'Love  Paopiao', 'Love Ying', 'Love Nana', 'Love Andaman Website', 'Love Andaman', 'Love Khaolak Holiday']
     .map(source_name => ({ source_name, programs: ['Surin', 'Similan'] }));
-  const rows = compareMonthly([], [sale('Love Andaman', 500, { rate_agent_id: 'a_b2c' })], '', [], roster, owners);
+  const rows = compareMonthly([], [sale('Love Andaman', 500, { rate_agent_id: 'a_b2c' })], '', [], roster, owners, { aliases });
   assert.equal(rows.filter(r => r.rosterOnly).length, 4);
   assert.ok(rows.filter(r => r.channel === 'B2C').every(r => r.amount_b === null));
   assert.equal(rows.reduce((sum, r) => sum + r.amount_b, 0), 500);
-  assert.equal(compareMonthly([], [], 'paopiao', [], roster, owners).length, 2);
+  assert.equal(compareMonthly([], [], 'paopiao', [], roster, owners, { aliases }).length, 2);
 });
 
-test('unique account links historical rate owners to live sales; ambiguous names remain separate', () => {
+test('only CRM internal members appear in B2C across both periods', () => {
+  const input = [sale('Love Kwang'), sale('Love Khaolak Holiday'), sale('Love Film'),
+    sale('Love Mikhail'), sale('Love Sea Tour', 20, { owner_id: 1 })];
+  const rows = compareMonthly(input, input, '', [], [], owners, { aliases });
+  assert.deepEqual(rows.map(r => r.channel), ['B2C', 'unassigned', 'unassigned', 'B2B', 'B2B']);
+  assert.ok(rows.every(r => r.amount_a === r.amount_b));
+});
+
+test('unique account links historical CRM sales users to live sales; ambiguous names remain separate', () => {
   const account = { id: 42, name: 'Love Nana', rate_agent_id: 'nana' };
   const history = [sale('Love Nana')];
   const live = [sale('Love Nana', 20, { agent_key: '42', rate_agent_id: 'nana' })];
