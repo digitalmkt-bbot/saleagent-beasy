@@ -13,12 +13,17 @@ function compareMonthly(rowsA, rowsB, query, accounts = [], roster = [], salesUs
       byName.set(normalize(name).replace(/^love/, ''), display_name);
     }
   }
-  // Check explicit statuses before merging spelling variants for display.
-  const aliasKey = name => name.trim().toLowerCase().replace(/\(voucher\)$/, '').trim();
-  const statuses = new Map((options.aliases || []).map(a => [aliasKey(a.source_name), a.match_status]));
+  const ratedIds = new Set((options.ratedAgents || []).map(a => a.id).filter(Boolean));
+  const ratedNames = new Set((options.ratedAgents || []).flatMap(a => [a.name, a.code]).map(normalize));
+  const memberNames = new Set();
+  for (const member of options.members || []) {
+    memberNames.add(normalize(member.source_name));
+    if (ratedIds.has(member.rate_agent_id)) ratedNames.add(normalize(member.source_name));
+  }
   const directory = new Map();
   for (const account of accounts) {
     for (const key of [account.name, account.ref_code].map(normalize).filter(k => k.startsWith('love'))) {
+      if (ratedIds.has(account.rate_agent_id)) ratedNames.add(key);
       if (!directory.has(key)) directory.set(key, account);
       else if (directory.get(key)?.id !== account.id) directory.set(key, null);
     }
@@ -30,14 +35,17 @@ function compareMonthly(rowsA, rowsB, query, accounts = [], roster = [], salesUs
     if (platform) return { channel: 'OTA', agent_key: `ota:${normalize(platform)}`, agent_name: platform };
     const loveName = labels.find(n => normalize(n).startsWith('love'));
     const love = normalize(loveName).replace(/\(voucher\)$/, '');
+    if (vouchers[love]) {
+      return { channel: 'B2C', agent_key: `member:${love}`, agent_name: vouchers[love] };
+    }
     const staff = love?.slice(4);
     const owner = staff && byName.get(staff);
     if (r.rate_agent_id === 'a_b2c' || ['loveandaman', 'loveb2c'].includes(love)) {
       return { channel: 'unassigned', agent_key: 'shared:a_b2c', agent_name: 'Love Andaman', owner_id: null, owner_name: 'Unassigned' };
     }
-    if (love && statuses.get(aliasKey(loveName)) === 'internal' && (!owner || vouchers[love])) {
+    if (love && !owner && memberNames.has(love) && !ratedNames.has(love) && !ratedIds.has(r.rate_agent_id)) {
       return { channel: 'B2C', agent_key: `member:${love}`,
-        agent_name: vouchers[love] || loveName.trim().replace(/\s+/g, ' ') };
+        agent_name: loveName.trim().replace(/\s+/g, ' ') };
     }
     if (owner) {
       const account = directory.get(love);

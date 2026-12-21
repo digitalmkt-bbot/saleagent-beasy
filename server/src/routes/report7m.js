@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const { q } = require('../db');
+const { rq, rateReady } = require('../rate-db');
 const { wrap, isIsoDay } = require('./_util');
 const { checkOpsHealth, nextMonth, liveMonths, liveRows } = require('../live-performance');
 const { overview } = require('../rate-report-api');
@@ -75,7 +76,7 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
   const monthRows = m => !m ? [] : isLiveMonth(m) ? liveMonthRows(m) : importedRows(m);
 
   const liveOnly = isLiveMonth(monthA) && isLiveMonth(monthB);
-  const [rowsA, rowsB, accounts, roster, salesUsers, aliases] = await Promise.all([
+  const [rowsA, rowsB, accounts, roster, salesUsers, members] = await Promise.all([
     monthRows(monthA), monthB === monthA ? [] : monthRows(monthB),
     q(`SELECT id, name, ref_code, rate_agent_id FROM customer
          WHERE company_id=$1 AND NULLIF(trim(rate_agent_id),'') IS NOT NULL
@@ -91,11 +92,19 @@ router.get('/agent-performance-monthly', wrap(async (req, res) => {
       GROUP BY m.source_name ORDER BY sum(m.sales_amount) DESC, m.source_name`,
       [companyId, req.query.program || '', ownerFilter]).then(r => r.rows) : [],
     q(`SELECT display_name FROM app_user WHERE company_id=$1 AND role='sales' AND is_active`, [companyId]).then(r => r.rows),
-    q(`SELECT source_name, match_status FROM agent_name_alias
-       WHERE company_id=$1 AND trim(source_name) ILIKE 'love%'`, [companyId]).then(r => r.rows),
+    // Resolve missing markets across months and programs without importing their sales.
+    q(`SELECT DISTINCT source_name, rate_agent_id FROM agent_program_monthly_performance
+       WHERE company_id=$1 AND trim(source_name) ILIKE 'love%' AND upper(trim(market))='L'`,
+       [companyId]).then(r => r.rows),
   ]);
+  const rateIds = [...new Set([...members, ...accounts, ...rowsA, ...rowsB]
+    .filter(r => [r.source_name, r.agent_name, r.agent_code, r.name, r.ref_code].some(n => /^\s*love/i.test(n)))
+    .map(r => r.rate_agent_id).filter(Boolean))];
+  const ratedAgents = rateReady() ? (await rq(`SELECT id, name, code FROM operation_schemas.sb_agents
+    WHERE NULLIF(trim(ratetypeid),'') IS NOT NULL AND
+      (trim(name) ILIKE 'love%' OR trim(code) ILIKE 'love%' OR id = ANY($1::text[]))`, [rateIds])).rows : [];
   const rows = compareMonthly(rowsA, monthB === monthA ? rowsA : rowsB, agentQ, accounts, roster, salesUsers, {
-    aliases,
+    members, ratedAgents,
     includeOta: !ownerFilter, unassigned: ownerFilter === 'unassigned',
   });
   for (const row of rows) {
